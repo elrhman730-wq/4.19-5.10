@@ -9,10 +9,15 @@ root = Path(sys.argv[1]).resolve()
 def edit(path, old, new, label):
     p = root / path
     s = p.read_text()
-    if new in s:
+    # An empty replacement is a deletion; testing "" in s is always
+    # true, which silently skipped the WLAN unused-variable removal.
+    if new and new in s:
         print("already applied:", label)
         return
     if old not in s:
+        if not new:
+            print("already applied:", label)
+            return
         raise SystemExit("patch anchor missing for " + label + " in " + path)
     p.write_text(s.replace(old, new, 1))
     print("applied:", label)
