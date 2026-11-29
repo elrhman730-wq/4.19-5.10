@@ -158,7 +158,7 @@ def patch_exact(path, old, new, label, *extra_labels):
 # optional debug path is enabled. The A13VE defconfig leaves that path off.
 patch_exact(
     "drivers/misc/mediatek/connectivity/common/wmt_build_in_adapter.c",
-    "\tstatic int gConnAdpDbgLvl = 0;\n",
+    "static unsigned int gConnAdpDbgLvl = CONNADP_LOG_INFO;\n",
     "",
     "remove unused connectivity adapter debug level"
 )
