@@ -121,7 +121,9 @@ print("applied: BPF pidfd_get_pid compatibility")
 
 
 # Fix two independent strict-Clang build failures in the vendor 4.19 tree.
-def patch_exact(path, old, new, label):
+def patch_exact(path, old, new, label, *extra_labels):
+    if extra_labels:
+        label = extra_labels[-1]
     p = root / path
     s = p.read_text()
     if new in s:
