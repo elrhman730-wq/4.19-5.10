@@ -138,16 +138,31 @@ def patch_exact(path, old, new, label, *extra_labels):
         label = extra_labels[-1]
     p = root / path
     s = p.read_text()
-    if new in s:
+    # Empty replacement means deletion; never use "" in s as an
+    # idempotency test because it is always true.
+    if new and new in s:
         print("already applied:", label)
         return
     if old not in s:
+        if not new:
+            print("already applied:", label)
+            return
         raise SystemExit("patch anchor missing for " + label + " in " + path)
     p.write_text(s.replace(old, new, 1))
     print("applied:", label)
 
 # Strict Clang treats vendor-only diagnostic locals and 32-bit pointer
 # formatting as errors on arm64. Preserve the diagnostic output correctly.
+
+# The connectivity adapter exposes a debug-level variable only when its
+# optional debug path is enabled. The A13VE defconfig leaves that path off.
+patch_exact(
+    "drivers/misc/mediatek/connectivity/common/wmt_build_in_adapter.c",
+    "\tstatic int gConnAdpDbgLvl = 0;\n",
+    "",
+    "remove unused connectivity adapter debug level"
+)
+
 patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_lib.c",
     "\tuint32_t chip_id = prChipInfo->chip_id;\n",
