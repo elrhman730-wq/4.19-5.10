@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Apply the missing upstream 4.19 compatibility backports required by the pinned Legion tree."""
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1]).resolve()
+
+def edit(path, old, new, label):
+    p = root / path
+    s = p.read_text()
+    if new in s:
+        print("already applied:", label)
+        return
+    if old not in s:
+        raise SystemExit("patch anchor missing for " + label + " in " + path)
+    p.write_text(s.replace(old, new, 1))
+    print("applied:", label)
+
+# Backport the stable 4.19 fscrypt encrypted-symlink getattr helper.
+edit("include/linux/fscrypt.h",
+     "struct delayed_call *done);\n#else  /* !CONFIG_FS_ENCRYPTION */",
+     "struct delayed_call *done);\nint fscrypt_symlink_getattr(const struct path *path, struct kstat *stat);\n#else  /* !CONFIG_FS_ENCRYPTION */",
+     "fscrypt declaration")
+edit("include/linux/fscrypt.h",
+     "\treturn ERR_PTR(-EOPNOTSUPP);\n}\n#endif\t/* !CONFIG_FS_ENCRYPTION */",
+     "\treturn ERR_PTR(-EOPNOTSUPP);\n}\n\nstatic inline int fscrypt_symlink_getattr(const struct path *path,\n\t\t\t\t\t  struct kstat *stat)\n{\n\treturn -EOPNOTSUPP;\n}\n#endif\t/* !CONFIG_FS_ENCRYPTION */",
+     "fscrypt disabled-config stub")
+
+hooks = root / "fs/crypto/hooks.c"
+hs = hooks.read_text()
+if "int fscrypt_symlink_getattr(const struct path *path, struct kstat *stat)" not in hs:
+    helper = r'''
+
+/*
+ * Backport of fscrypt_symlink_getattr() from the Linux 4.19 stable series.
+ * Report the plaintext/no-key-visible target length, not ciphertext length.
+ */
+int fscrypt_symlink_getattr(const struct path *path, struct kstat *stat)
+{
+	struct dentry *dentry = path->dentry;
+	struct inode *inode = d_inode(dentry);
+	const char *link;
+	DEFINE_DELAYED_CALL(done);
+
+	link = READ_ONCE(inode->i_link);
+	if (!link) {
+		link = inode->i_op->get_link(dentry, inode, &done);
+		if (IS_ERR(link))
+			return PTR_ERR(link);
+	}
+	stat->size = strlen(link);
+	do_delayed_call(&done);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(fscrypt_symlink_getattr);
+'''
+    hooks.write_text(hs.rstrip() + helper + "\n")
+    print("applied: fscrypt implementation")
+else:
+    print("already applied: fscrypt implementation")
+
+# Match rmap_walk_control's two-argument callback without changing the
+# exported one-argument page_lock_anon_vma_read() API.
+rmap = root / "mm/rmap.c"
+rs = rmap.read_text()
+wrapper = """/* 4.19 callback adapter for rmap_walk_control. */
+static struct anon_vma *page_lock_anon_vma_read_compat(
+		struct page *page, struct rmap_walk_control *rwc)
+{
+	return page_lock_anon_vma_read(page);
+}
+
+"""
+if "page_lock_anon_vma_read_compat(" not in rs:
+    anchor = "int page_referenced(struct page *page,"
+    if anchor not in rs:
+        raise SystemExit("rmap insertion anchor missing")
+    rs = rs.replace(anchor, wrapper + anchor, 1)
+rs = rs.replace(".anon_lock = page_lock_anon_vma_read,", ".anon_lock = page_lock_anon_vma_read_compat,")
+if ".anon_lock = page_lock_anon_vma_read," in rs:
+    raise SystemExit("not all rmap callback assignments were converted")
+rmap.write_text(rs)
+print("applied: rmap callback signature adapter")
+
+# pidfd_get_pid() was added after this tree's pidfd backport. Recreate its
+# semantics locally: validate pidfd_fops, take a pid reference, return flags.
+bpf = root / "kernel/bpf/bpf_task_storage.c"
+bs = bpf.read_text()
+if "static struct pid *bpf_pidfd_get_pid(" not in bs:
+    anchor = "#include <linux/fdtable.h>\n"
+    if anchor not in bs:
+        raise SystemExit("bpf pidfd include anchor missing")
+    helper = r'''
+#include <linux/file.h>
+
+/* Linux 4.19 pidfd compatibility: pidfd file->private_data owns a pid ref. */
+static struct pid *bpf_pidfd_get_pid(int fd, unsigned int *flags)
+{
+	struct fd f = fdget(fd);
+	struct pid *pid;
+
+	if (!f.file)
+		return ERR_PTR(-EBADF);
+	if (f.file->f_op != &pidfd_fops) {
+		fdput(f);
+		return ERR_PTR(-EBADF);
+	}
+	*flags = f.file->f_flags;
+	pid = get_pid(f.file->private_data);
+	fdput(f);
+	return pid;
+}
+'''
+    bs = bs.replace(anchor, anchor + helper, 1)
+bs = bs.replace("pid = pidfd_get_pid(fd, &f_flags);", "pid = bpf_pidfd_get_pid(fd, &f_flags);")
+if "pid = pidfd_get_pid(fd, &f_flags);" in bs:
+    raise SystemExit("pidfd call replacement incomplete")
+bpf.write_text(bs)
+print("applied: BPF pidfd_get_pid compatibility")
