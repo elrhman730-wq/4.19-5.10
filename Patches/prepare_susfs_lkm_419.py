@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Apply narrowly-scoped Linux 4.19 compatibility to SUSFS LKM v1.0.2.
+
+This does not alter the kernel image. It adapts the external module source for
+4.19 nofault accessors and resolves arm64 syscall-table addresses from the
+4.19 el0_svc_handler call arguments when CONFIG_KALLSYMS_ALL is disabled.
+"""
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1]).resolve()
+makefile = root / "Makefile"
+fp = root / "susfs_fp_hook.c"
+if not makefile.is_file() or not fp.is_file():
+    raise SystemExit(f"not a SUSFS LKM kernel source directory: {root}")
+
+compat = root / "susfs_compat.h"
+compat.write_text(r'''/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef __SUSFS_COMPAT_419_H
+#define __SUSFS_COMPAT_419_H
+
+#include <linux/version.h>
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
+#include <linux/uaccess.h>
+#ifndef copy_from_kernel_nofault
+#define copy_from_kernel_nofault(dst, src, size) probe_kernel_read((dst), (src), (size))
+#endif
+#ifndef copy_to_kernel_nofault
+#define copy_to_kernel_nofault(dst, src, size) probe_kernel_write((dst), (src), (size))
+#endif
+#endif
+
+#endif
+''')
+
+mk = makefile.read_text()
+force_include = "ccflags-y += -include $(src)/susfs_compat.h"
+if force_include not in mk:
+    mk += "\n# A13VE Linux 4.19 nofault API compatibility.\n" + force_include + "\n"
+    makefile.write_text(mk)
+
+source = fp.read_text()
+anchor = "int susfs_fp_init(void)\n{"
+helper = r'''
+/*
+ * Linux 4.19 A13VE compatibility:
+ * CONFIG_KALLSYMS_ALL is disabled in the shipping a13ve_defconfig, so the
+ * data symbol sys_call_table is not guaranteed to be present in kallsyms.
+ * The 4.19 arm64 syscall entry passes sys_call_table directly as the fourth
+ * argument to el0_svc_common(). Recover that address from the ADRP+ADD pair
+ * in el0_svc_handler instead of guessing a kernel data address.
+ */
+static bool fp_table_candidate_valid(susfs_syscall_fn_t *table)
+{
+	static const int nr[] = { __NR_read, __NR_write, __NR_openat, __NR_close };
+	int i, valid = 0;
+
+	for (i = 0; i < ARRAY_SIZE(nr); i++) {
+		susfs_syscall_fn_t entry;
+		char name[KSYM_NAME_LEN];
+		char *module = NULL;
+
+		if (nr[i] >= __NR_syscalls)
+			continue;
+		if (copy_from_kernel_nofault(&entry, &table[nr[i]], sizeof(entry)))
+			continue;
+		if (!entry || (unsigned long)entry & 3)
+			continue;
+		if (ksu_symbol_name_of((unsigned long)entry, name, &module) > 0 &&
+		    name[0] && !module)
+			valid++;
+	}
+	return valid >= 3;
+}
+
+static susfs_syscall_fn_t *fp_resolve_table_from_handler(const char *handler)
+{
+	unsigned long fn = find_kernel_symbol_exact(handler);
+	int i;
+
+	if (!fn)
+		return NULL;
+
+	for (i = 0; i < 128; i++) {
+		unsigned long pc = fn + i * sizeof(u32), page;
+		u32 adrp;
+		u32 rd;
+		int j;
+
+		if (copy_from_kernel_nofault(&adrp, (void *)pc, sizeof(adrp)))
+			break;
+		if ((adrp & 0x9f000000u) != 0x90000000u)
+			continue;
+
+		rd = adrp & 0x1fu;
+		page = (pc & ~0xfffUL) +
+		       ((unsigned long)(sign_extend64(((adrp >> 5) & 0x7ffffu) << 2 |
+						      ((adrp >> 29) & 3u), 20)) << 12);
+
+		/* The address materialization is adjacent on the 4.19 Clang build.
+		 * Limit the look-ahead so unrelated later ADDs cannot be paired. */
+		for (j = i + 1; j <= i + 4 && j < 128; j++) {
+			u32 add;
+			u32 rn, imm12;
+			unsigned long candidate;
+
+			if (copy_from_kernel_nofault(&add,
+						     (void *)(fn + j * sizeof(u32)),
+						     sizeof(add)))
+				break;
+			/* 64-bit ADD (immediate), without flags or subtraction. */
+			if (!(add & 0x80000000u) ||
+			    (add & 0x7f000000u) != 0x11000000u)
+				continue;
+			rn = (add >> 5) & 0x1fu;
+			if (rn != rd)
+				continue;
+			imm12 = (add >> 10) & 0xfffu;
+			candidate = page + ((unsigned long)imm12 <<
+					    (((add >> 22) & 1u) ? 12 : 0));
+			if (!IS_ALIGNED(candidate, sizeof(void *)))
+				continue;
+			if (fp_table_candidate_valid((susfs_syscall_fn_t *)candidate)) {
+				pr_info("susfs_fp: recovered %s from %s ADRP+ADD at %px\n",
+					handler, handler, (void *)candidate);
+				return (susfs_syscall_fn_t *)candidate;
+			}
+		}
+	}
+	pr_warn("susfs_fp: could not recover syscall table from %s\n", handler);
+	return NULL;
+}
+
+'''
+if helper not in source:
+    if source.count(anchor) != 1:
+        raise SystemExit(f"susfs_fp_init anchor count was {source.count(anchor)}, expected 1")
+    source = source.replace(anchor, helper + anchor, 1)
+
+old = '''	if (!sys_call_table_ptr) {
+		walked = ksu_resolve_symbol_for_functable_hook("sys_call_table");
+		sys_call_table_ptr = (susfs_syscall_fn_t *)walked;
+	}
+
+	if (!sys_call_table_ptr) {'''
+new = '''	if (!sys_call_table_ptr) {
+		walked = ksu_resolve_symbol_for_functable_hook("sys_call_table");
+		sys_call_table_ptr = (susfs_syscall_fn_t *)walked;
+	}
+	if (!sys_call_table_ptr)
+		sys_call_table_ptr = fp_resolve_table_from_handler("el0_svc_handler");
+
+	if (!sys_call_table_ptr) {'''
+if old in source:
+    source = source.replace(old, new, 1)
+elif new not in source:
+    raise SystemExit("could not find sys_call_table lookup block")
+
+source = source.replace(
+    'live = fp_live_table(sys_call_table_ptr, "do_el0_svc");',
+    'live = fp_live_table(sys_call_table_ptr,\\n\\t\\tfind_kernel_symbol_exact("do_el0_svc") ? "do_el0_svc" : "el0_svc_handler");',
+    1
+)
+
+old_compat = '''	if (!compat_sys_call_table_ptr)
+		compat_sys_call_table_ptr =
+			(susfs_syscall_fn_t *)ksu_resolve_symbol_for_functable_hook("compat_sys_call_table");
+	if (compat_sys_call_table_ptr) {
+		live = fp_live_table(compat_sys_call_table_ptr, "do_el0_svc_compat");'''
+new_compat = '''	if (!compat_sys_call_table_ptr)
+		compat_sys_call_table_ptr =
+			(susfs_syscall_fn_t *)ksu_resolve_symbol_for_functable_hook("compat_sys_call_table");
+	if (!compat_sys_call_table_ptr)
+		compat_sys_call_table_ptr =
+			fp_resolve_table_from_handler("el0_svc_compat_handler");
+	if (compat_sys_call_table_ptr) {
+		live = fp_live_table(compat_sys_call_table_ptr,
+			find_kernel_symbol_exact("do_el0_svc_compat") ?
+			"do_el0_svc_compat" : "el0_svc_compat_handler");'''
+if old_compat in source:
+    source = source.replace(old_compat, new_compat, 1)
+elif new_compat not in source:
+    raise SystemExit("could not find compat_sys_call_table lookup block")
+
+fp.write_text(source)
+print("Applied 4.19 compatibility: nofault API shim + arm64 syscall table resolver.")
