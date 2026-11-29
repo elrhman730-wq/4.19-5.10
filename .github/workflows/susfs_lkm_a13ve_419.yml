@@ -1,0 +1,126 @@
+name: Experimental SUSFS LKM 4.19 - Galaxy A13VE
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/susfs_lkm_a13ve_419.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build SUSFS LKM v1.0.2 against Legion 4.19.325
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      KERNEL_REPO: https://github.com/AlfCraft07/android_kernel_samsung_mt6768-k419.git
+      KERNEL_REF: 20261019
+      KERNEL_COMMIT: 7da9426f14d954102489231002eb6a12509c509e
+      LKM_REPO: https://github.com/LowKeyMerlin/susfs4ksu-lkm.git
+      LKM_REF: v1.0.2
+      LKM_COMMIT: 775751fc46989a5de40d195fa6d3398fdc8955f3
+      PROTON_CLANG_REPO: https://github.com/kdrag0n/proton-clang.git
+
+    steps:
+      - name: Checkout builder repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential clang-13 lld-13 \
+            curl device-tree-compiler flex git libelf-dev libssl-dev \
+            python3 python3-pip zip unzip dwarves cpio rsync
+
+      - name: Fetch pinned kernel, LKM and Proton Clang sources
+        run: |
+          set -euxo pipefail
+          git clone --filter=blob:none --no-checkout "$KERNEL_REPO" kernel
+          git -C kernel fetch --depth=1 origin "$KERNEL_REF"
+          git -C kernel checkout --detach "$KERNEL_COMMIT"
+          test "$(git -C kernel rev-parse HEAD)" = "$KERNEL_COMMIT"
+          grep -q '^VERSION = 4$' kernel/Makefile
+          grep -q '^PATCHLEVEL = 19$' kernel/Makefile
+          grep -q '^SUBLEVEL = 325$' kernel/Makefile
+          test -s kernel/arch/arm64/configs/a13ve_defconfig
+
+          git clone --depth=1 --branch "$LKM_REF" "$LKM_REPO" susfs-lkm
+          test "$(git -C susfs-lkm rev-parse HEAD)" = "$LKM_COMMIT"
+          test -s susfs-lkm/kernel/Makefile
+          test -s susfs-lkm/tools/pack_module.py
+
+          git clone --depth=1 "$PROTON_CLANG_REPO" proton-clang
+          test -x proton-clang/bin/clang
+          echo "$GITHUB_WORKSPACE/proton-clang/bin" >> "$GITHUB_PATH"
+
+      - name: Configure exact A13VE kernel
+        working-directory: kernel
+        run: |
+          set -euxo pipefail
+          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 a13ve_defconfig
+          grep -q '^CONFIG_MODULES=y$' out/.config
+          grep -q '^CONFIG_MODVERSIONS=y$' out/.config
+          grep -q '^CONFIG_KPROBES=y$' out/.config
+          grep -q '^CONFIG_KALLSYMS=y$' out/.config
+          grep -q '^CONFIG_KSU=y$' out/.config
+          grep -q '^CONFIG_ARM64=y$' out/.config
+          echo '--- Relevant kernel configuration ---'
+          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KALLSYMS|KALLSYMS_ALL|KSU|ARM64|LOCALVERSION))' out/.config || true
+
+      - name: Build matching kernel and Module.symvers
+        working-directory: kernel
+        run: |
+          set -euxo pipefail
+          make -j2 O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 Image.gz modules dtbs
+          test -s out/Module.symvers
+          test -s out/arch/arm64/boot/Image.gz
+
+      - name: Compile SUSFS LKM for the exact 4.19.325 kernel
+        run: |
+          set -euxo pipefail
+          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" \
+            M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 \
+            CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 modules
+          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
+          file susfs-lkm/kernel/susfs_guard_lkm.ko
+          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
+          readelf -p .modinfo susfs-lkm/kernel/susfs_guard_lkm.ko | grep -E 'vermagic|license|name'
+          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
+
+      - name: Package a KernelSU Next installable module
+        run: |
+          set -euxo pipefail
+          mkdir -p package-input
+          curl -fL \
+            https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip \
+            -o upstream-module.zip
+          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
+          test -s package-input/susfs_insmod
+          chmod 0755 package-input/susfs_insmod
+          mkdir -p package-input/ko
+          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
+          python3 susfs-lkm/tools/pack_module.py \
+            --ko-dir package-input/ko \
+            --insmod package-input/susfs_insmod \
+            --tag v1.0.2-a13ve-4.19-experimental \
+            --sha "$LKM_COMMIT" \
+            --kmi-override android17-4.19 \
+            --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
+          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
+
+      - name: Upload experimental ZIP and kernel build metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
+          path: |
+            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+            kernel/out/.config
+            kernel/out/Module.symvers
+          if-no-files-found: error
+          compression-level: 0
