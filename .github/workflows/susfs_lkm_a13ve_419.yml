@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/susfs_lkm_a13ve_419.yml'
       - 'Patches/prepare_susfs_lkm_419.py'
+      - 'Patches/patch_kernel_419_build.py'
   workflow_dispatch:
 
 permissions:
