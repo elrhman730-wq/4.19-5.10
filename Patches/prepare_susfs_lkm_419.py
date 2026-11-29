@@ -159,7 +159,8 @@ elif new not in source:
 
 source = source.replace(
     'live = fp_live_table(sys_call_table_ptr, "do_el0_svc");',
-    'live = fp_live_table(sys_call_table_ptr,\\n\\t\\tfind_kernel_symbol_exact("do_el0_svc") ? "do_el0_svc" : "el0_svc_handler");',
+    """live = fp_live_table(sys_call_table_ptr,
+		find_kernel_symbol_exact("do_el0_svc") ? "do_el0_svc" : "el0_svc_handler");""",
     1
 )
 
