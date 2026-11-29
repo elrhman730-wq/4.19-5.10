@@ -118,3 +118,36 @@ if "pid = pidfd_get_pid(fd, &f_flags);" in bs:
     raise SystemExit("pidfd call replacement incomplete")
 bpf.write_text(bs)
 print("applied: BPF pidfd_get_pid compatibility")
+
+
+# Fix two independent strict-Clang build failures in the vendor 4.19 tree.
+def patch_exact(path, old, new, label):
+    p = root / path
+    s = p.read_text()
+    if new in s:
+        print("already applied:", label)
+        return
+    if old not in s:
+        raise SystemExit("patch anchor missing for " + label + " in " + path)
+    p.write_text(s.replace(old, new, 1))
+    print("applied:", label)
+
+patch_exact(
+    "drivers/misc/mediatek/aee/mrdump/mboot_params.c",
+    "#define array_size(x) (sizeof(x) / sizeof((x)[0]))",
+    "/* Use the kernel's ARRAY_SIZE() macro from linux/kernel.h. */",
+    "remove conflicting array_size macro"
+)
+p = root / "drivers/misc/mediatek/aee/mrdump/mboot_params.c"
+s = p.read_text()
+if "array_size(aee_rr_" in s:
+    s = re.sub(r"array_size\\((aee_rr_[A-Za-z0-9_]+)\\)", r"ARRAY_SIZE(\\1)", s)
+    p.write_text(s)
+    print("applied: convert vendor array_size calls to ARRAY_SIZE")
+
+patch_exact(
+    "drivers/media/v4l2-core/v4l2-mem2mem.c",
+    "ret = vb2_prepare_buf(vq, buf, NULL);",
+    "ret = vb2_prepare_buf(vq, vdev->v4l2_dev->mdev, buf);",
+    "pass media_device to vb2_prepare_buf"
+)
