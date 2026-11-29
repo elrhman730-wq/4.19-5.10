@@ -134,14 +134,15 @@ def patch_exact(path, old, new, label):
 
 patch_exact(
     "drivers/misc/mediatek/aee/mrdump/mboot_params.c",
-    "#define array_size(x) (sizeof(x) / sizeof((x)[0]))",
+    "#include <linux/init.h>",
+    "#include <linux/init.h>\n#include <linux/kernel.h>",
     "/* Use the kernel's ARRAY_SIZE() macro from linux/kernel.h. */",
     "remove conflicting array_size macro"
 )
 p = root / "drivers/misc/mediatek/aee/mrdump/mboot_params.c"
 s = p.read_text()
 if "array_size(aee_rr_" in s:
-    s = re.sub(r"array_size\\((aee_rr_[A-Za-z0-9_]+)\\)", r"ARRAY_SIZE(\\1)", s)
+    s = re.sub(r"array_size\((aee_rr_[A-Za-z0-9_]+)\)", r"ARRAY_SIZE(\1)", s)
     p.write_text(s)
     print("applied: convert vendor array_size calls to ARRAY_SIZE")
 
