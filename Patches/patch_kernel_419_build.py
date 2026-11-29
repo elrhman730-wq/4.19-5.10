@@ -150,6 +150,18 @@ patch_exact(
 )
 patch_exact(
     "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
+    '"%08X(%04d): %016llX %016llX %016llX %016llX %016llX %016llX %016llX %016llX\\n",',
+    '"%p(%04d): %016llX %016llX %016llX %016llX %016llX %016llX %016llX %016llX\\n",',
+    "print full DPMAIF descriptor pointer"
+)
+patch_exact(
+    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
+    '"%08X(%04d):",',
+    '"%p(%04d):",',
+    "print full DPMAIF tail pointer"
+)
+patch_exact(
+    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
     "(u32)data_8ptr",
     "(u32)(uintptr_t)data_8ptr",
     "use uintptr_t for DPMAIF byte pointer log"
