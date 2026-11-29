@@ -22,7 +22,6 @@ jobs:
       LKM_REPO: https://github.com/LowKeyMerlin/susfs4ksu-lkm.git
       LKM_REF: v1.0.2
       LKM_COMMIT: 775751fc46989a5de40d195fa6d3398fdc8955f3
-      PROTON_CLANG_REPO: https://github.com/kdrag0n/proton-clang.git
 
     steps:
       - name: Checkout builder repository
@@ -53,15 +52,12 @@ jobs:
           test -s susfs-lkm/kernel/Makefile
           test -s susfs-lkm/tools/pack_module.py
 
-          git clone --depth=1 "$PROTON_CLANG_REPO" proton-clang
-          test -x proton-clang/bin/clang
-          echo "$GITHUB_WORKSPACE/proton-clang/bin" >> "$GITHUB_PATH"
 
       - name: Configure exact A13VE kernel
         working-directory: kernel
         run: |
           set -euxo pipefail
-          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 a13ve_defconfig
+          make O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=-13 LLVM_IAS=1 a13ve_defconfig
           grep -q '^CONFIG_MODULES=y$' out/.config
           grep -q '^CONFIG_MODVERSIONS=y$' out/.config
           grep -q '^CONFIG_KPROBES=y$' out/.config
