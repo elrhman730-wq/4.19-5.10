@@ -144,9 +144,11 @@ patch_exact(
 p = root / "drivers/misc/mediatek/aee/mrdump/mboot_params.c"
 s = p.read_text()
 if "array_size(aee_rr_" in s:
-    s = re.sub(r"array_size\((aee_rr_[A-Za-z0-9_]+)\)", r"ARRAY_SIZE(\1)", s)
-    p.write_text(s)
-    print("applied: convert vendor array_size calls to ARRAY_SIZE")
+    s = re.sub(r"array_size\\((aee_rr_[A-Za-z0-9_]+)\\)", r"ARRAY_SIZE(\\1)", s)
+# Drop the vendor-local macro that collides with the 4.19 kernel header.
+s = re.sub(r"(?m)^#\\s*define\\s+array_size\\b[^\\n]*(?:\\\\\\n[^\\n]*)*\\n?", "", s)
+p.write_text(s)
+print("applied: normalize AEE array-size macro")
 
 patch_exact(
     "drivers/media/v4l2-core/v4l2-mem2mem.c",
