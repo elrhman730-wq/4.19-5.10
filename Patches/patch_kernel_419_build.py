@@ -128,6 +128,19 @@ print("applied: BPF pidfd_get_pid compatibility")
 
 
 # Fix two independent strict-Clang build failures in the vendor 4.19 tree.
+def patch_exact(path, old, new, label, *extra_labels):
+    if extra_labels:
+        label = extra_labels[-1]
+    p = root / path
+    s = p.read_text()
+    if new in s:
+        print("already applied:", label)
+        return
+    if old not in s:
+        raise SystemExit("patch anchor missing for " + label + " in " + path)
+    p.write_text(s.replace(old, new, 1))
+    print("applied:", label)
+
 # Strict Clang treats vendor-only diagnostic locals and 32-bit pointer
 # formatting as errors on arm64. Preserve the diagnostic output correctly.
 patch_exact(
@@ -146,13 +159,25 @@ patch_exact(
     "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
     "(u32)data_64ptr",
     "(u32)(uintptr_t)data_64ptr",
-    "use uintptr_t for DPMAIF 64-bit pointer log"
+    "temporary DPMAIF descriptor pointer cast"
+)
+patch_exact(
+    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
+    "(u32)data_8ptr",
+    "(u32)(uintptr_t)data_8ptr",
+    "temporary DPMAIF tail pointer cast"
 )
 patch_exact(
     "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
     '"%08X(%04d): %016llX %016llX %016llX %016llX %016llX %016llX %016llX %016llX\\n",',
     '"%p(%04d): %016llX %016llX %016llX %016llX %016llX %016llX %016llX %016llX\\n",',
     "print full DPMAIF descriptor pointer"
+)
+patch_exact(
+    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
+    '"%08X(%04d):",',
+    '"%p(%04d):",',
+    "print full DPMAIF tail pointer"
 )
 patch_exact(
     "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
@@ -166,31 +191,6 @@ patch_exact(
     "data_8ptr",
     "pass native DPMAIF tail pointer to percent-p"
 )
-patch_exact(
-    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
-    '"%08X(%04d):",',
-    '"%p(%04d):",',
-    "print full DPMAIF tail pointer"
-)
-patch_exact(
-    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
-    "(u32)data_8ptr",
-    "(u32)(uintptr_t)data_8ptr",
-    "use uintptr_t for DPMAIF byte pointer log"
-)
-
-def patch_exact(path, old, new, label, *extra_labels):
-    if extra_labels:
-        label = extra_labels[-1]
-    p = root / path
-    s = p.read_text()
-    if new in s:
-        print("already applied:", label)
-        return
-    if old not in s:
-        raise SystemExit("patch anchor missing for " + label + " in " + path)
-    p.write_text(s.replace(old, new, 1))
-    print("applied:", label)
 
 patch_exact(
     "drivers/misc/mediatek/aee/mrdump/mboot_params.c",
