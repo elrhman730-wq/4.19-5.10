@@ -128,6 +128,33 @@ print("applied: BPF pidfd_get_pid compatibility")
 
 
 # Fix two independent strict-Clang build failures in the vendor 4.19 tree.
+# Strict Clang treats vendor-only diagnostic locals and 32-bit pointer
+# formatting as errors on arm64. Preserve the diagnostic output correctly.
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_lib.c",
+    "\tuint32_t chip_id = prChipInfo->chip_id;\n",
+    "",
+    "remove unused WLAN chip_id local"
+)
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_oid.c",
+    "\tconst uint8_t *apucPsMode[Param_PowerModeMax] = {\n\t\t(uint8_t *) \"CAM\",\n\t\t(uint8_t *) \"MAX PS\",\n\t\t(uint8_t *) \"FAST PS\"\n\t};\n",
+    "",
+    "remove unused WLAN power-save labels"
+)
+patch_exact(
+    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
+    "(u32)data_64ptr",
+    "(u32)(uintptr_t)data_64ptr",
+    "use uintptr_t for DPMAIF 64-bit pointer log"
+)
+patch_exact(
+    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
+    "(u32)data_8ptr",
+    "(u32)(uintptr_t)data_8ptr",
+    "use uintptr_t for DPMAIF byte pointer log"
+)
+
 def patch_exact(path, old, new, label, *extra_labels):
     if extra_labels:
         label = extra_labels[-1]
