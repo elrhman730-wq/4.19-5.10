@@ -156,6 +156,18 @@ patch_exact(
 )
 patch_exact(
     "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
+    "(u32)(uintptr_t)data_64ptr",
+    "data_64ptr",
+    "pass native DPMAIF descriptor pointer to percent-p"
+)
+patch_exact(
+    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
+    "(u32)(uintptr_t)data_8ptr",
+    "data_8ptr",
+    "pass native DPMAIF tail pointer to percent-p"
+)
+patch_exact(
+    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
     '"%08X(%04d):",',
     '"%p(%04d):",',
     "print full DPMAIF tail pointer"
