@@ -24,7 +24,6 @@ jobs:
       LKM_REF: v1.0.2
       LKM_COMMIT: 775751fc46989a5de40d195fa6d3398fdc8955f3
       KSU_REPO: https://github.com/KernelSU-Next/KernelSU-Next.git
-      KSU_REF: legacy
       KSU_COMMIT: e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a
 
     steps:
@@ -36,16 +35,14 @@ jobs:
         run: |
           set -euxo pipefail
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential clang-13 lld-13 llvm \
-            curl device-tree-compiler flex git libelf-dev libssl-dev \
-            python3 python3-pip zip unzip dwarves cpio rsync gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          sudo apt-get install -y bc bison build-essential clang-13 lld-13 llvm curl device-tree-compiler flex git libelf-dev libssl-dev python3 python3-pip zip unzip dwarves cpio rsync gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
 
-      - name: Fetch pinned kernel and SUSFS LKM v1.0.2 sources
+      - name: Fetch pinned kernel, KernelSU Next and SUSFS sources
         shell: bash
         run: |
           set -euxo pipefail
           git clone --filter=blob:none --no-checkout "$KERNEL_REPO" kernel
-          git -C kernel fetch --depth=1 origin "$KERNEL_REF"
+          git -C kernel fetch --depth=1 origin "$KERNEL_COMMIT"
           git -C kernel checkout --detach "$KERNEL_COMMIT"
           test "$(git -C kernel rev-parse HEAD)" = "$KERNEL_COMMIT"
           grep -q '^VERSION = 4$' kernel/Makefile
@@ -58,8 +55,7 @@ jobs:
           test -s susfs-lkm/kernel/Makefile
           test -s susfs-lkm/tools/pack_module.py
 
-          # The Legion source tag does not contain KernelSU. Add the official
-          # KernelSU-Next legacy driver, pinned to the 4.19-compatible branch.
+          # The pinned Legion tree does not include KernelSU; add the official legacy driver.
           git clone --filter=blob:none --no-checkout "$KSU_REPO" KernelSU-Next
           git -C KernelSU-Next fetch --depth=1 origin "$KSU_COMMIT"
           git -C KernelSU-Next checkout --detach "$KSU_COMMIT"
@@ -67,10 +63,12 @@ jobs:
           test -s KernelSU-Next/kernel/Kconfig
           test -s KernelSU-Next/kernel/Makefile
           ln -s "$GITHUB_WORKSPACE/KernelSU-Next/kernel" kernel/drivers/kernelsu
-          grep -q 'obj-$(CONFIG_KSU) += kernelsu/' kernel/drivers/Makefile || \
+          if ! grep -q 'obj-$(CONFIG_KSU) += kernelsu/' kernel/drivers/Makefile; then
             printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> kernel/drivers/Makefile
-          grep -q 'source "drivers/kernelsu/Kconfig"' kernel/drivers/Kconfig || \
+          fi
+          if ! grep -q 'source "drivers/kernelsu/Kconfig"' kernel/drivers/Kconfig; then
             sed -i '/^endmenu$/i source "drivers/kernelsu/Kconfig"' kernel/drivers/Kconfig
+          fi
           test -L kernel/drivers/kernelsu
           grep -q 'drivers/kernelsu/Kconfig' kernel/drivers/Kconfig
 
@@ -91,495 +89,20 @@ jobs:
           set -euxo pipefail
           make O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
           scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
-          # SUSFS LKM needs kprobes; KernelSU-Next on 4.19 uses its syscall-table
-          # hook (the KSU kretprobe hook is explicitly unsuitable below 5.10).
-          scripts/config --file out/.config --enable MODULES --enable MODVERSIONS \
-            --enable KPROBES --enable KPROBE_EVENTS --enable KSU \
-            --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
+          # SUSFS LKM requires kprobes; KSU Next on 4.19 uses syscall-table hooks.
+          scripts/config --file out/.config --enable MODULES --enable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
           make O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-          grep -q '^CONFIG_MODULES=y          test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
-          echo '--- Relevant kernel configuration ---'
-          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KALLSYMS|KALLSYMS_ALL|KSU|ARM64|LOCALVERSION))' out/.config || true
-
-      - name: Build matching kernel and Module.symvers
-        working-directory: kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -j4 O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- Image.gz modules dtbs
-          test -s out/Module.symvers
-          test -s out/arch/arm64/boot/Image.gz
-
-      - name: Compile SUSFS LKM for the exact 4.19.325 kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" \
-            M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 \
-            CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
-          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
-          file susfs-lkm/kernel/susfs_guard_lkm.ko
-          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
-          readelf -p .modinfo susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'vermagic=4.19.325-cip136-st20-legion-mt6768'
-          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
-
-      - name: Package a KernelSU Next installable module
-        shell: bash
-        run: |
-          set -euxo pipefail
-          mkdir -p package-input/ko
-          curl -fL \
-            https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip \
-            -o upstream-module.zip
-          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
-          test -s package-input/susfs_insmod
-          chmod 0755 package-input/susfs_insmod
-          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py \
-            --ko-dir package-input/ko \
-            --insmod package-input/susfs_insmod \
-            --tag v1.0.2-a13ve-4.19-experimental \
-            --sha "$LKM_COMMIT" \
-            --kmi-override android17-4.19 \
-            --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
-
-      - name: Upload experimental ZIP and kernel build metadata
-        uses: actions/upload-artifact@v4
-        with:
-          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
-          path: |
-            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-            kernel/out/.config
-            kernel/out/Module.symvers
-          if-no-files-found: error
-          compression-level: 0
- out/.config
-          grep -q '^CONFIG_MODVERSIONS=y          test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
-          echo '--- Relevant kernel configuration ---'
-          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KALLSYMS|KALLSYMS_ALL|KSU|ARM64|LOCALVERSION))' out/.config || true
-
-      - name: Build matching kernel and Module.symvers
-        working-directory: kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -j4 O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- Image.gz modules dtbs
-          test -s out/Module.symvers
-          test -s out/arch/arm64/boot/Image.gz
-
-      - name: Compile SUSFS LKM for the exact 4.19.325 kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" \
-            M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 \
-            CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
-          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
-          file susfs-lkm/kernel/susfs_guard_lkm.ko
-          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
-          readelf -p .modinfo susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'vermagic=4.19.325-cip136-st20-legion-mt6768'
-          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
-
-      - name: Package a KernelSU Next installable module
-        shell: bash
-        run: |
-          set -euxo pipefail
-          mkdir -p package-input/ko
-          curl -fL \
-            https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip \
-            -o upstream-module.zip
-          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
-          test -s package-input/susfs_insmod
-          chmod 0755 package-input/susfs_insmod
-          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py \
-            --ko-dir package-input/ko \
-            --insmod package-input/susfs_insmod \
-            --tag v1.0.2-a13ve-4.19-experimental \
-            --sha "$LKM_COMMIT" \
-            --kmi-override android17-4.19 \
-            --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
-
-      - name: Upload experimental ZIP and kernel build metadata
-        uses: actions/upload-artifact@v4
-        with:
-          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
-          path: |
-            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-            kernel/out/.config
-            kernel/out/Module.symvers
-          if-no-files-found: error
-          compression-level: 0
- out/.config
-          grep -q '^CONFIG_KPROBES=y          test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
-          echo '--- Relevant kernel configuration ---'
-          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KALLSYMS|KALLSYMS_ALL|KSU|ARM64|LOCALVERSION))' out/.config || true
-
-      - name: Build matching kernel and Module.symvers
-        working-directory: kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -j4 O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- Image.gz modules dtbs
-          test -s out/Module.symvers
-          test -s out/arch/arm64/boot/Image.gz
-
-      - name: Compile SUSFS LKM for the exact 4.19.325 kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" \
-            M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 \
-            CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
-          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
-          file susfs-lkm/kernel/susfs_guard_lkm.ko
-          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
-          readelf -p .modinfo susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'vermagic=4.19.325-cip136-st20-legion-mt6768'
-          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
-
-      - name: Package a KernelSU Next installable module
-        shell: bash
-        run: |
-          set -euxo pipefail
-          mkdir -p package-input/ko
-          curl -fL \
-            https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip \
-            -o upstream-module.zip
-          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
-          test -s package-input/susfs_insmod
-          chmod 0755 package-input/susfs_insmod
-          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py \
-            --ko-dir package-input/ko \
-            --insmod package-input/susfs_insmod \
-            --tag v1.0.2-a13ve-4.19-experimental \
-            --sha "$LKM_COMMIT" \
-            --kmi-override android17-4.19 \
-            --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
-
-      - name: Upload experimental ZIP and kernel build metadata
-        uses: actions/upload-artifact@v4
-        with:
-          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
-          path: |
-            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-            kernel/out/.config
-            kernel/out/Module.symvers
-          if-no-files-found: error
-          compression-level: 0
- out/.config
-          grep -q '^CONFIG_KPROBE_EVENTS=y          test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
-          echo '--- Relevant kernel configuration ---'
-          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KALLSYMS|KALLSYMS_ALL|KSU|ARM64|LOCALVERSION))' out/.config || true
-
-      - name: Build matching kernel and Module.symvers
-        working-directory: kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -j4 O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- Image.gz modules dtbs
-          test -s out/Module.symvers
-          test -s out/arch/arm64/boot/Image.gz
-
-      - name: Compile SUSFS LKM for the exact 4.19.325 kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" \
-            M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 \
-            CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
-          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
-          file susfs-lkm/kernel/susfs_guard_lkm.ko
-          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
-          readelf -p .modinfo susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'vermagic=4.19.325-cip136-st20-legion-mt6768'
-          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
-
-      - name: Package a KernelSU Next installable module
-        shell: bash
-        run: |
-          set -euxo pipefail
-          mkdir -p package-input/ko
-          curl -fL \
-            https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip \
-            -o upstream-module.zip
-          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
-          test -s package-input/susfs_insmod
-          chmod 0755 package-input/susfs_insmod
-          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py \
-            --ko-dir package-input/ko \
-            --insmod package-input/susfs_insmod \
-            --tag v1.0.2-a13ve-4.19-experimental \
-            --sha "$LKM_COMMIT" \
-            --kmi-override android17-4.19 \
-            --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
-
-      - name: Upload experimental ZIP and kernel build metadata
-        uses: actions/upload-artifact@v4
-        with:
-          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
-          path: |
-            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-            kernel/out/.config
-            kernel/out/Module.symvers
-          if-no-files-found: error
-          compression-level: 0
- out/.config
-          grep -q '^CONFIG_KALLSYMS=y          test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
-          echo '--- Relevant kernel configuration ---'
-          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KALLSYMS|KALLSYMS_ALL|KSU|ARM64|LOCALVERSION))' out/.config || true
-
-      - name: Build matching kernel and Module.symvers
-        working-directory: kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -j4 O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- Image.gz modules dtbs
-          test -s out/Module.symvers
-          test -s out/arch/arm64/boot/Image.gz
-
-      - name: Compile SUSFS LKM for the exact 4.19.325 kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" \
-            M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 \
-            CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
-          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
-          file susfs-lkm/kernel/susfs_guard_lkm.ko
-          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
-          readelf -p .modinfo susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'vermagic=4.19.325-cip136-st20-legion-mt6768'
-          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
-
-      - name: Package a KernelSU Next installable module
-        shell: bash
-        run: |
-          set -euxo pipefail
-          mkdir -p package-input/ko
-          curl -fL \
-            https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip \
-            -o upstream-module.zip
-          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
-          test -s package-input/susfs_insmod
-          chmod 0755 package-input/susfs_insmod
-          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py \
-            --ko-dir package-input/ko \
-            --insmod package-input/susfs_insmod \
-            --tag v1.0.2-a13ve-4.19-experimental \
-            --sha "$LKM_COMMIT" \
-            --kmi-override android17-4.19 \
-            --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
-
-      - name: Upload experimental ZIP and kernel build metadata
-        uses: actions/upload-artifact@v4
-        with:
-          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
-          path: |
-            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-            kernel/out/.config
-            kernel/out/Module.symvers
-          if-no-files-found: error
-          compression-level: 0
- out/.config
-          grep -q '^CONFIG_KSU=y          test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
-          echo '--- Relevant kernel configuration ---'
-          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KALLSYMS|KALLSYMS_ALL|KSU|ARM64|LOCALVERSION))' out/.config || true
-
-      - name: Build matching kernel and Module.symvers
-        working-directory: kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -j4 O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- Image.gz modules dtbs
-          test -s out/Module.symvers
-          test -s out/arch/arm64/boot/Image.gz
-
-      - name: Compile SUSFS LKM for the exact 4.19.325 kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" \
-            M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 \
-            CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
-          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
-          file susfs-lkm/kernel/susfs_guard_lkm.ko
-          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
-          readelf -p .modinfo susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'vermagic=4.19.325-cip136-st20-legion-mt6768'
-          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
-
-      - name: Package a KernelSU Next installable module
-        shell: bash
-        run: |
-          set -euxo pipefail
-          mkdir -p package-input/ko
-          curl -fL \
-            https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip \
-            -o upstream-module.zip
-          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
-          test -s package-input/susfs_insmod
-          chmod 0755 package-input/susfs_insmod
-          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py \
-            --ko-dir package-input/ko \
-            --insmod package-input/susfs_insmod \
-            --tag v1.0.2-a13ve-4.19-experimental \
-            --sha "$LKM_COMMIT" \
-            --kmi-override android17-4.19 \
-            --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
-
-      - name: Upload experimental ZIP and kernel build metadata
-        uses: actions/upload-artifact@v4
-        with:
-          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
-          path: |
-            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-            kernel/out/.config
-            kernel/out/Module.symvers
-          if-no-files-found: error
-          compression-level: 0
- out/.config
-          grep -q '^CONFIG_KSU_SYSCALL_TABLE_HOOK=y          test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
-          echo '--- Relevant kernel configuration ---'
-          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KALLSYMS|KALLSYMS_ALL|KSU|ARM64|LOCALVERSION))' out/.config || true
-
-      - name: Build matching kernel and Module.symvers
-        working-directory: kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -j4 O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- Image.gz modules dtbs
-          test -s out/Module.symvers
-          test -s out/arch/arm64/boot/Image.gz
-
-      - name: Compile SUSFS LKM for the exact 4.19.325 kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" \
-            M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 \
-            CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
-          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
-          file susfs-lkm/kernel/susfs_guard_lkm.ko
-          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
-          readelf -p .modinfo susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'vermagic=4.19.325-cip136-st20-legion-mt6768'
-          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
-
-      - name: Package a KernelSU Next installable module
-        shell: bash
-        run: |
-          set -euxo pipefail
-          mkdir -p package-input/ko
-          curl -fL \
-            https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip \
-            -o upstream-module.zip
-          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
-          test -s package-input/susfs_insmod
-          chmod 0755 package-input/susfs_insmod
-          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py \
-            --ko-dir package-input/ko \
-            --insmod package-input/susfs_insmod \
-            --tag v1.0.2-a13ve-4.19-experimental \
-            --sha "$LKM_COMMIT" \
-            --kmi-override android17-4.19 \
-            --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
-
-      - name: Upload experimental ZIP and kernel build metadata
-        uses: actions/upload-artifact@v4
-        with:
-          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
-          path: |
-            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-            kernel/out/.config
-            kernel/out/Module.symvers
-          if-no-files-found: error
-          compression-level: 0
- out/.config
-          grep -q '^CONFIG_ARM64=y          test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
-          echo '--- Relevant kernel configuration ---'
-          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KALLSYMS|KALLSYMS_ALL|KSU|ARM64|LOCALVERSION))' out/.config || true
-
-      - name: Build matching kernel and Module.symvers
-        working-directory: kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -j4 O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- Image.gz modules dtbs
-          test -s out/Module.symvers
-          test -s out/arch/arm64/boot/Image.gz
-
-      - name: Compile SUSFS LKM for the exact 4.19.325 kernel
-        shell: bash
-        run: |
-          set -euxo pipefail
-          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" \
-            M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 \
-            CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
-          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
-          file susfs-lkm/kernel/susfs_guard_lkm.ko
-          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
-          readelf -p .modinfo susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'vermagic=4.19.325-cip136-st20-legion-mt6768'
-          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
-
-      - name: Package a KernelSU Next installable module
-        shell: bash
-        run: |
-          set -euxo pipefail
-          mkdir -p package-input/ko
-          curl -fL \
-            https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip \
-            -o upstream-module.zip
-          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
-          test -s package-input/susfs_insmod
-          chmod 0755 package-input/susfs_insmod
-          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py \
-            --ko-dir package-input/ko \
-            --insmod package-input/susfs_insmod \
-            --tag v1.0.2-a13ve-4.19-experimental \
-            --sha "$LKM_COMMIT" \
-            --kmi-override android17-4.19 \
-            --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
-
-      - name: Upload experimental ZIP and kernel build metadata
-        uses: actions/upload-artifact@v4
-        with:
-          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
-          path: |
-            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-            kernel/out/.config
-            kernel/out/Module.symvers
-          if-no-files-found: error
-          compression-level: 0
- out/.config
+          grep -q '^CONFIG_MODULES=y$' out/.config
+          grep -q '^CONFIG_MODVERSIONS=y$' out/.config
+          grep -q '^CONFIG_KPROBES=y$' out/.config
+          grep -q '^CONFIG_KPROBE_EVENTS=y$' out/.config
+          grep -q '^CONFIG_KALLSYMS=y$' out/.config
+          grep -q '^CONFIG_KSU=y$' out/.config
+          grep -q '^CONFIG_KSU_SYSCALL_TABLE_HOOK=y$' out/.config
+          grep -q '^CONFIG_ARM64=y$' out/.config
           test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
           echo '--- Relevant kernel configuration ---'
-          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KALLSYMS|KALLSYMS_ALL|KSU|ARM64|LOCALVERSION))' out/.config || true
+          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KPROBE_EVENTS|KALLSYMS|KALLSYMS_ALL|KSU|KSU_SYSCALL_TABLE_HOOK|ARM64|LOCALVERSION))' out/.config || true
 
       - name: Build matching kernel and Module.symvers
         working-directory: kernel
@@ -594,9 +117,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" \
-            M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 \
-            CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
+          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
           test -s susfs-lkm/kernel/susfs_guard_lkm.ko
           file susfs-lkm/kernel/susfs_guard_lkm.ko
           readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
@@ -608,20 +129,12 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir -p package-input/ko
-          curl -fL \
-            https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip \
-            -o upstream-module.zip
+          curl -fL https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip -o upstream-module.zip
           unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
           test -s package-input/susfs_insmod
           chmod 0755 package-input/susfs_insmod
           cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py \
-            --ko-dir package-input/ko \
-            --insmod package-input/susfs_insmod \
-            --tag v1.0.2-a13ve-4.19-experimental \
-            --sha "$LKM_COMMIT" \
-            --kmi-override android17-4.19 \
-            --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-experimental --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
           unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
           unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
           unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
