@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euxo pipefail
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential clang-13 lld-13 \
+          sudo apt-get install -y bc bison build-essential clang-13 lld-13 llvm \
             curl device-tree-compiler flex git libelf-dev libssl-dev \
             python3 python3-pip zip unzip dwarves cpio rsync gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
 
@@ -72,14 +72,14 @@ jobs:
           set -euxo pipefail
           make O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
           scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
-          make O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=-13 LLVM_IAS=1 olddefconfig
+          make O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
           grep -q '^CONFIG_MODULES=y$' out/.config
           grep -q '^CONFIG_MODVERSIONS=y$' out/.config
           grep -q '^CONFIG_KPROBES=y$' out/.config
           grep -q '^CONFIG_KALLSYMS=y$' out/.config
           grep -q '^CONFIG_KSU=y$' out/.config
           grep -q '^CONFIG_ARM64=y$' out/.config
-          test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=-13 LLVM_IAS=1 kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
+          test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
           echo '--- Relevant kernel configuration ---'
           grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KALLSYMS|KALLSYMS_ALL|KSU|ARM64|LOCALVERSION))' out/.config || true
 
