@@ -17,6 +17,13 @@ def edit(path, old, new, label):
     p.write_text(s.replace(old, new, 1))
     print("applied:", label)
 
+# The vendor cred struct uses atomic_long_t; upstream atomic_inc_not_zero
+# only accepts atomic_t and fails on arm64 Clang with -Werror.
+edit("kernel/cred.c",
+     "while (!atomic_inc_not_zero(&((struct cred *)cred)->usage));",
+     "while (!atomic_long_inc_not_zero(&((struct cred *)cred)->usage));",
+     "cred usage atomic_long API")
+
 # Backport the stable 4.19 fscrypt encrypted-symlink getattr helper.
 edit("include/linux/fscrypt.h",
      "struct delayed_call *done);\n#else  /* !CONFIG_FS_ENCRYPTION */",
