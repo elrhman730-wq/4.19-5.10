@@ -41,7 +41,13 @@ if force_include not in mk:
     makefile.write_text(mk)
 
 source = fp.read_text()
-anchor = "int susfs_fp_init(void)\n{"
+kallsyms_include = "#include <linux/kallsyms.h>"
+if kallsyms_include not in source:
+    include_anchor = "#include <linux/uaccess.h>"
+    if source.count(include_anchor) != 1:
+        raise SystemExit("linux/uaccess.h include anchor mismatch")
+    source = source.replace(include_anchor, include_anchor + "\\n" + kallsyms_include, 1)
+anchor = "int susfs_fp_init(void)\\n{"
 helper = r'''
 /*
  * Linux 4.19 A13VE compatibility:
