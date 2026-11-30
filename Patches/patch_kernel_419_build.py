@@ -248,3 +248,25 @@ patch_exact(
     "ret = vb2_prepare_buf(vq, vdev->v4l2_dev->mdev, buf);",
     "pass media_device to vb2_prepare_buf"
 )
+
+# The vendor WLAN driver's diagnostic locals are referenced only by DBGLOG/log_dbg.
+# Those macros compile away in this A13VE configuration, so retain the diagnostics
+# while marking the locals intentionally consumed for strict Clang -Werror builds.
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
+    "\tuint8_t ucCurEcoVer = wlanGetEcoVersion(\n\t\t\t\t      prGlueInfo->prAdapter);\n",
+    "\tuint8_t ucCurEcoVer = wlanGetEcoVersion(\n\t\t\t\t      prGlueInfo->prAdapter);\n\t(void)ucCurEcoVer;\n",
+    "retain firmware ECO diagnostic local when DBGLOG is disabled"
+)
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
+    "\t\tchar *pucBssSubType =\n\t\t\tieee80211_is_beacon(prMgmtFrame->frame_control) ?\n\t\t\t\"beacon\" : \"probe_resp\";\n",
+    "\t\tchar *pucBssSubType =\n\t\t\tieee80211_is_beacon(prMgmtFrame->frame_control) ?\n\t\t\t\"beacon\" : \"probe_resp\";\n\t\t(void)pucBssSubType;\n",
+    "retain scan subtype diagnostic local when log_dbg is disabled"
+)
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
+    "\tstruct WIFI_LINK_QUALITY_INFO *lq = &prAdapter->rLinkQualityInfo;\n",
+    "\tstruct WIFI_LINK_QUALITY_INFO *lq = &prAdapter->rLinkQualityInfo;\n\t(void)lq;\n",
+    "retain link quality diagnostic local when DBGLOG is disabled"
+)
