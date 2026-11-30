@@ -246,3 +246,12 @@ patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_wext_priv.c",
     '\tint8_t *aucIp[2] = {"IPv4", "IPv6"};\n\tint8_t *aucProto[2] = {"UDP", "TCP"};\n',
     "", "remove unused WOW IP/protocol diagnostic label arrays")
+
+# The reset result is only consumed by the legacy non-WMT reset path.
+# Keep its declaration under the matching condition so modern WMT builds
+# do not fail with -Werror=unused-variable.
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_rst.c",
+    "\\tu_int8_t fgResult = FALSE;\\n\\tint32_t ret;\\n#if CFG_WMT_RESET_API_SUPPORT",
+    "#if !CFG_WMT_RESET_API_SUPPORT\\n\\tu_int8_t fgResult = FALSE;\\n#endif\\n\\tint32_t ret;\\n#if CFG_WMT_RESET_API_SUPPORT",
+    "scope reset result to legacy non-WMT path")
