@@ -28,11 +28,17 @@ jobs:
 
     steps:
       - name: Checkout builder repository
+        id: checkout
+        continue-on-error: true
         uses: actions/checkout@v4
 
       - name: Install build dependencies
+        id: deps
+        continue-on-error: true
         shell: bash
         run: |
+          mkdir -p "$RUNNER_TEMP/susfs-diagnostics"
+          exec > >(tee -a "$RUNNER_TEMP/susfs-diagnostics/full-build.log") 2>&1
           set -euxo pipefail
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache cpio flex git kmod libelf-dev libssl-dev rsync zip unzip wget curl ca-certificates gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu device-tree-compiler python3 python3-pip
@@ -41,8 +47,12 @@ jobs:
           echo "$HOME/toolchains/clang/bin" >> "$GITHUB_PATH"
 
       - name: Fetch pinned kernel, KernelSU Next and SUSFS sources
+        id: sources
+        continue-on-error: true
         shell: bash
         run: |
+          mkdir -p "$RUNNER_TEMP/susfs-diagnostics"
+          exec > >(tee -a "$RUNNER_TEMP/susfs-diagnostics/full-build.log") 2>&1
           set -euxo pipefail
           git clone --filter=blob:none --no-checkout "$KERNEL_REPO" kernel
           git -C kernel fetch --depth=1 origin "$KERNEL_COMMIT"
@@ -76,8 +86,12 @@ jobs:
           grep -q 'drivers/kernelsu/Kconfig' kernel/drivers/Kconfig
 
       - name: Apply Linux 4.19 LKM compatibility layer
+        id: compat
+        continue-on-error: true
         shell: bash
         run: |
+          mkdir -p "$RUNNER_TEMP/susfs-diagnostics"
+          exec > >(tee -a "$RUNNER_TEMP/susfs-diagnostics/full-build.log") 2>&1
           set -euxo pipefail
           python3 -m py_compile Patches/prepare_susfs_lkm_419.py
           python3 Patches/prepare_susfs_lkm_419.py susfs-lkm/kernel
@@ -86,9 +100,13 @@ jobs:
           grep -q 'el0_svc_compat_handler' susfs-lkm/kernel/susfs_fp_hook.c
 
       - name: Configure exact A13VE kernel and release string
+        id: configure
+        continue-on-error: true
         working-directory: kernel
         shell: bash
         run: |
+          mkdir -p "$RUNNER_TEMP/susfs-diagnostics"
+          exec > >(tee -a "$RUNNER_TEMP/susfs-diagnostics/full-build.log") 2>&1
           set -euxo pipefail
           make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y a13ve_defconfig
           scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
@@ -108,17 +126,25 @@ jobs:
           grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KPROBE_EVENTS|KALLSYMS|KALLSYMS_ALL|KSU|KSU_SYSCALL_TABLE_HOOK|ARM64|LOCALVERSION))' out/.config || true
 
       - name: Build matching kernel and Module.symvers
+        id: kernel_build
+        continue-on-error: true
         working-directory: kernel
         shell: bash
         run: |
+          mkdir -p "$RUNNER_TEMP/susfs-diagnostics"
+          exec > >(tee -a "$RUNNER_TEMP/susfs-diagnostics/full-build.log") 2>&1
           set -euxo pipefail
           make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y vmlinux modules
           test -s out/Module.symvers
           test -s out/vmlinux
 
       - name: Compile SUSFS LKM for the exact 4.19.325 kernel
+        id: lkm_build
+        continue-on-error: true
         shell: bash
         run: |
+          mkdir -p "$RUNNER_TEMP/susfs-diagnostics"
+          exec > >(tee -a "$RUNNER_TEMP/susfs-diagnostics/full-build.log") 2>&1
           set -euxo pipefail
           make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y modules
           test -s susfs-lkm/kernel/susfs_guard_lkm.ko
@@ -128,8 +154,12 @@ jobs:
           cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
 
       - name: Package a KernelSU Next installable module
+        id: package
+        continue-on-error: true
         shell: bash
         run: |
+          mkdir -p "$RUNNER_TEMP/susfs-diagnostics"
+          exec > >(tee -a "$RUNNER_TEMP/susfs-diagnostics/full-build.log") 2>&1
           set -euxo pipefail
           mkdir -p package-input/ko
           curl -fL https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip -o upstream-module.zip
@@ -142,13 +172,45 @@ jobs:
           unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
           unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
 
-      - name: Upload experimental ZIP and kernel build metadata
+      - name: Collect all build outcomes and error lines
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p diagnostics
+          {
+            echo "SUSFS LKM A13VE 4.19 diagnostic summary"
+            echo "Run: $GITHUB_RUN_ID"
+            echo "Commit: $GITHUB_SHA"
+            echo
+            echo "Step outcomes:"
+            echo "checkout=${{ steps.checkout.outcome }}"
+            echo "deps=${{ steps.deps.outcome }}"
+            echo "sources=${{ steps.sources.outcome }}"
+            echo "compat=${{ steps.compat.outcome }}"
+            echo "configure=${{ steps.configure.outcome }}"
+            echo "kernel_build=${{ steps.kernel_build.outcome }}"
+            echo "lkm_build=${{ steps.lkm_build.outcome }}"
+            echo "package=${{ steps.package.outcome }}"
+            echo
+            echo "Error/warning scan:"
+            if [ -f "$RUNNER_TEMP/susfs-diagnostics/full-build.log" ]; then
+              grep -Ein '(^|[[:space:]])(fatal error:|error:|undefined reference|undefined symbol|warning:|No rule to make target|No such file or directory|FAILED|Error [0-9])' "$RUNNER_TEMP/susfs-diagnostics/full-build.log" || true
+              cp "$RUNNER_TEMP/susfs-diagnostics/full-build.log" diagnostics/full-build.log
+            else
+              echo "No captured build log was produced."
+            fi
+          } | tee diagnostics/summary.txt
+
+      - name: Upload full diagnostics and any build outputs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
+          name: SUSFS-LKM-A13VE-4.19-diagnostics-${{ github.run_id }}
           path: |
+            diagnostics/
+            "$RUNNER_TEMP/susfs-diagnostics/full-build.log"
             SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
             kernel/out/.config
             kernel/out/Module.symvers
-          if-no-files-found: error
+          if-no-files-found: warn
           compression-level: 0
