@@ -234,4 +234,23 @@ elif "MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver
 elif "MODULE_IMPORT_NS(" in ms and "#ifdef MODULE_IMPORT_NS" not in ms:
     raise SystemExit("unrecognized MODULE_IMPORT_NS source layout")
 
+
+# Linux 4.19 arm64 syscall_get_arguments() takes (task, regs, start, count, args).
+# Newer kernels accept the compact (task, regs, args) form used by SUSFS v1.0.2.
+kstat = root / "susfs_kstat.c"
+ks = kstat.read_text()
+old_call = "syscall_get_arguments(current, (struct pt_regs *)regs, a);"
+new_call = "syscall_get_arguments(current, (struct pt_regs *)regs, 0, 6, a);"
+if old_call in ks:
+    ks = ks.replace(old_call, new_call)
+if old_call in ks:
+    raise SystemExit("not all syscall_get_arguments calls were converted for Linux 4.19")
+if new_call not in ks:
+    raise SystemExit("expected syscall_get_arguments call sites were not found")
+ks = ks.replace(
+    'static_assert(offsetof(struct statx, stx_mnt_id) == 0x90, "statx.stx_mnt_id");',
+    '/* Linux 4.19 statx reserves this offset; stx_mnt_id was added later. */'
+)
+kstat.write_text(ks)
+
 print("Applied 4.19 compatibility: nofault API shim, arm64 syscall resolver, BTI mask and namespace guard.")
