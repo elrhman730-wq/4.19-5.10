@@ -84,6 +84,23 @@ jobs:
           grep -q 'susfs_compat.h' susfs-lkm/kernel/Makefile
           grep -q 'fp_resolve_table_from_handler' susfs-lkm/kernel/susfs_fp_hook.c
           grep -q 'el0_svc_compat_handler' susfs-lkm/kernel/susfs_fp_hook.c
+          grep -q '#define proc_ops file_operations' susfs-lkm/kernel/susfs_compat.h
+          grep -q '#define kvfree_rcu' susfs-lkm/kernel/susfs_compat.h
+          grep -q '#define TWA_RESUME true' susfs-lkm/kernel/susfs_compat.h
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("susfs-lkm/kernel")
+          sources = list(root.glob("*.c"))
+          proc_users = [p.name for p in sources if "struct proc_ops" in p.read_text()]
+          kvfree_users = [p.name for p in sources if "kvfree_rcu(" in p.read_text()]
+          task_work_users = [p.name for p in sources if "TWA_RESUME" in p.read_text()]
+          print("proc_ops compatibility covers:", ", ".join(proc_users) or "none")
+          print("kvfree_rcu compatibility covers:", ", ".join(kvfree_users) or "none")
+          print("TWA_RESUME compatibility covers:", ", ".join(task_work_users) or "none")
+          assert len(proc_users) >= 8, "proc_ops source inventory unexpectedly incomplete"
+          assert {"sus_map.c", "susfs_open_redirect.c"}.issubset(set(kvfree_users)), "kvfree_rcu sites not fully inventoried"
+          assert "susfs_supercall.c" in task_work_users and "sus_map.c" in task_work_users, "task_work sites not fully inventoried"
+          PY
 
       - name: Configure exact A13VE kernel and release string
         working-directory: kernel
@@ -120,7 +137,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y modules
+          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y modules
           test -s susfs-lkm/kernel/susfs_guard_lkm.ko
           file susfs-lkm/kernel/susfs_guard_lkm.ko
           readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
