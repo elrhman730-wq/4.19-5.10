@@ -316,4 +316,36 @@ elif proc_new not in ks:
 ks = ks.replace("&kstat_proc_ops);", "&kstat_proc_ops);", 1)
 kstat.write_text(ks)
 
-print("Applied Linux 4.19 compatibility: nofault API, task_work, procfs, kvfree_rcu, arm64 syscall resolver, BTI mask and namespace guard.")
+
+# The forced Kbuild include is not reliable in every vendor 4.19 external-module
+# invocation. Include this header explicitly in every translation unit so its
+# compatibility aliases are active before any SUSFS/kernel declarations.
+source_files = sorted(root.glob("*.c"))
+if not source_files:
+    raise SystemExit("no SUSFS translation units found")
+for path in source_files:
+    text = path.read_text()
+    if '#include "susfs_compat.h"' in text:
+        continue
+    lines = text.splitlines(keepends=True)
+    insert_at = 1 if lines and "SPDX-License-Identifier" in lines[0] else 0
+    lines.insert(insert_at, '#include "susfs_compat.h"\n')
+    path.write_text("".join(lines))
+
+missing = [p.name for p in source_files if '#include "susfs_compat.h"' not in p.read_text()]
+if missing:
+    raise SystemExit("compat header not included by: " + ", ".join(missing))
+
+# Fail closed if a future source file adds one of these APIs without a shim.
+all_source = "\n".join(p.read_text() for p in source_files)
+compat_text = compat.read_text()
+for token, description in (
+    ("kvfree_rcu(", "kvfree_rcu"),
+    ("TWA_RESUME", "task_work notification"),
+    ("struct proc_ops", "procfs operations"),
+):
+    if token in all_source and description.split()[0] not in compat_text:
+        raise SystemExit(f"{description} call sites exist without compatibility")
+
+print(f"Applied Linux 4.19 compatibility to all {len(source_files)} SUSFS translation units.")
+
