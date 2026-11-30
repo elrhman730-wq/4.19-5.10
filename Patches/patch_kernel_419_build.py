@@ -100,7 +100,7 @@ print("applied: rmap callback signature adapter")
 bpf = root / "kernel/bpf/bpf_task_storage.c"
 bs = bpf.read_text()
 if "static struct pid *bpf_pidfd_get_pid(" not in bs:
-    anchor = "#include <linux/fdtable.h>\\n"
+    anchor = "#include <linux/fdtable.h>\n"
     if anchor not in bs:
         raise SystemExit("bpf pidfd include anchor missing")
     helper = r"""
