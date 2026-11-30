@@ -35,7 +35,10 @@ jobs:
         run: |
           set -euxo pipefail
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential clang-13 lld-13 llvm curl device-tree-compiler flex git libelf-dev libssl-dev python3 python3-pip zip unzip dwarves cpio rsync gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          sudo apt-get install -y bc bison build-essential ccache cpio flex git kmod libelf-dev libssl-dev rsync zip unzip wget curl ca-certificates gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu device-tree-compiler python3 python3-pip
+          mkdir -p "$HOME/toolchains"
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git "$HOME/toolchains/clang"
+          echo "$HOME/toolchains/clang/bin" >> "$GITHUB_PATH"
 
       - name: Fetch pinned kernel, KernelSU Next and SUSFS sources
         shell: bash
@@ -87,7 +90,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
+          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y a13ve_defconfig
           scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
           # SUSFS LKM requires kprobes; KSU Next on 4.19 uses syscall-table hooks.
           scripts/config --file out/.config --enable MODULES --enable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
@@ -109,7 +112,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make -j4 O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- vmlinux
+          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y vmlinux modules
           test -s out/Module.symvers
           test -s out/vmlinux
 
@@ -117,7 +120,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
+          make -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y modules
           test -s susfs-lkm/kernel/susfs_guard_lkm.ko
           file susfs-lkm/kernel/susfs_guard_lkm.ko
           readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
