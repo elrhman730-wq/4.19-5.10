@@ -293,3 +293,24 @@ patch_exact(
     "\\tASSERT(wiphy);\\n\\tASSERT(prGlueInfo);\\n\\n\\tskb = cfg80211_testmode_alloc_reply_skb(wiphy,",
     "\\tASSERT(wiphy);\\n\\tASSERT(prGlueInfo);\\n\\t(void)rStatus;\\n\\n\\tskb = cfg80211_testmode_alloc_reply_skb(wiphy,",
     "consume testmode status when DBGLOG is disabled")
+
+
+# The three statistics label arrays below are consumed only by DBGLOG.
+# In the A13VE production config DBGLOG is compiled out, so Clang sees
+# them as unused. Keep the diagnostic strings intact and mark the arrays
+# as intentionally optional; this changes no runtime behavior.
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_vendor.c",
+    "\\tstatic const char * const s[STATS_LLS_WIFI_AC_MAX] = {",
+    "\\tstatic const char * const s[STATS_LLS_WIFI_AC_MAX] __maybe_unused = {",
+    "preserve optional WLAN AC diagnostic labels")
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_vendor.c",
+    "\\tstatic const char * const type[STATS_LLS_WIFI_PEER_INVALID + 1] = {",
+    "\\tstatic const char * const type[STATS_LLS_WIFI_PEER_INVALID + 1] __maybe_unused = {",
+    "preserve optional WLAN peer diagnostic labels")
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_vendor.c",
+    "\\tstatic const char * const preamble[] = {",
+    "\\tstatic const char * const preamble[] __maybe_unused = {",
+    "preserve optional WLAN rate diagnostic labels")
