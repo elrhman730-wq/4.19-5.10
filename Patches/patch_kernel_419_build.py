@@ -254,20 +254,18 @@ patch_exact(
     "\\tint32_t ret;\\n#if CFG_WMT_RESET_API_SUPPORT\\n\\t/* wlanOnAtReset(); */\\n\\tret = wifi_reset_end(rst->rst_data);",
     "\\tint32_t ret;\\n#if CFG_WMT_RESET_API_SUPPORT\\n\\t/* wlanOnAtReset(); */\\n\\tret = wifi_reset_end(rst->rst_data);\\n\\t(void)ret;",
     "mark reset return consumed for conninfra-disabled builds")
-# Match the C diagnostic line by regex: its escaped newline spelling differs
-# across vendor snapshots, while the statement itself is stable.
+# Consume the final diagnostic local even when DBGLOG compiles away.
 gl_rst = root / "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_rst.c"
 gs = gl_rst.read_text()
 if "(void)fgResult;" not in gs:
-    gs, count = re.subn(
-        r'(?m)^(\\s*DBGLOG\\(INIT, STATE, "\\[SER\\]\\[L0\\] flow end, fgResult=%d\\\\n", fgResult\\);),
-        r'\\1\\n\\t(void)fgResult;',
-        gs,
-        count=1,
-    )
-    if count != 1:
+    lines = gs.splitlines()
+    for index, line in enumerate(lines):
+        if "DBGLOG" in line and "flow end, fgResult=%d" in line:
+            lines.insert(index + 1, "\t(void)fgResult;")
+            break
+    else:
         raise SystemExit("could not locate final fgResult diagnostic in gl_rst.c")
-    gl_rst.write_text(gs)
+    gl_rst.write_text("\n".join(lines) + "\n")
     print("applied: retain reset result across compiled-out DBGLOG")
 else:
     print("already applied: retain reset result across compiled-out DBGLOG")
