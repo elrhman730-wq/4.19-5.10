@@ -269,3 +269,27 @@ if "(void)fgResult;" not in gs:
     print("applied: retain reset result across compiled-out DBGLOG")
 else:
     print("already applied: retain reset result across compiled-out DBGLOG")
+
+
+# Strict-prototype cleanup in the S5K4HAYX OTP helper. The function takes
+# no arguments; spelling (void) preserves its ABI and call behavior.
+patch_exact(
+    "drivers/misc/mediatek/imgsensor/src/common/v1/s5k4hayx_mipi_raw/s5k4hayxmipiraw_Sensor.c",
+    "void s5k4hayx_otp_off_setting()\\n",
+    "void s5k4hayx_otp_off_setting(void)\\n",
+    "use strict prototype for S5K4HAYX OTP helper")
+
+# rStatus is referenced only by DBGLOG in this testmode error path; DBGLOG
+# may compile away in this device config. Keep the original diagnostic and
+# explicitly mark the value consumed without changing runtime behavior.
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c",
+    "\\tuint32_t rStatus = WLAN_STATUS_SUCCESS;\\n\\tint32_t READY_TO_BEAM = 0;\\n",
+    "\\tuint32_t rStatus = WLAN_STATUS_SUCCESS;\\n\\tint32_t READY_TO_BEAM = 0;\\n",
+    "preserve testmode status variable")
+# Insert after the function's ASSERTs (after declarations, C90-safe).
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_cfg80211.c",
+    "\\tASSERT(wiphy);\\n\\tASSERT(prGlueInfo);\\n\\n\\tskb = cfg80211_testmode_alloc_reply_skb(wiphy,",
+    "\\tASSERT(wiphy);\\n\\tASSERT(prGlueInfo);\\n\\t(void)rStatus;\\n\\n\\tskb = cfg80211_testmode_alloc_reply_skb(wiphy,",
+    "consume testmode status when DBGLOG is disabled")
