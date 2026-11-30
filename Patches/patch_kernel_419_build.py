@@ -208,18 +208,15 @@ patch_exact(
     "(u32)(uintptr_t)data_8ptr", "data_8ptr",
     "pass native DPMAIF tail pointer to percent-p")
 
-patch_exact(
-    "drivers/misc/mediatek/aee/mrdump/mboot_params.c",
-    "#include <linux/init.h>",
-    "#include <linux/init.h>\\n#include <linux/kernel.h>",
-    "remove conflicting array_size macro")
+# Fix the vendor-local array_size macro conflicting with modern kernel headers.
 p = root / "drivers/misc/mediatek/aee/mrdump/mboot_params.c"
 s = p.read_text()
-if "array_size(aee_rr_" in s:
-    s = re.sub(r"array_size\\((aee_rr_[A-Za-z0-9_]+)\\)", r"ARRAY_SIZE(\\1)", s)
-s = re.sub(r"(?m)^#\\s*define\\s+array_size\\b[^\\n]*(?:\\\\\\n[^\\n]*)*\\n?", "", s)
+if "#include <linux/kernel.h>" not in s:
+    s = s.replace("#include <linux/init.h>", "#include <linux/init.h>\\n#include <linux/kernel.h>", 1)
+s = re.sub(r"(?m)^#\\s*define\\s+array_size\\b[^\\n]*\\n?", "", s)
+s = re.sub(r"\\barray_size\\((aee_rr_[A-Za-z0-9_]+)\\)", r"ARRAY_SIZE(\\1)", s)
 p.write_text(s)
-print("applied: normalize AEE array-size macro")
+print("applied: replace vendor array_size macro with ARRAY_SIZE")
 
 patch_exact(
     "drivers/media/v4l2-core/v4l2-mem2mem.c",
