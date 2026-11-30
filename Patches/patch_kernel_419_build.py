@@ -314,3 +314,13 @@ patch_exact(
     "\\tstatic const char * const preamble[] = {",
     "\\tstatic const char * const preamble[] __maybe_unused = {",
     "preserve optional WLAN rate diagnostic labels")
+
+
+# This netdev-state string table is referenced only by WLAN debug logging.
+# DBGLOG is compiled out in the production configuration, making the table
+# unused under Clang -Werror. Preserve all strings and mark it optional.
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/platform.c",
+    "static const uint8_t *apucDebugNetdevState[] = {",
+    "static const uint8_t *apucDebugNetdevState[] __maybe_unused = {",
+    "preserve optional WLAN netdev diagnostic state labels")
