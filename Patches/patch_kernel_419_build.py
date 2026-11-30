@@ -169,7 +169,12 @@ patch_exact(
 
 patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_oid.c",
-    "\\tconst uint8_t *apucPsMode[Param_PowerModeMax] = {\\n\\t\\t(uint8_t *) \\"CAM\\",\\n\\t\\t(uint8_t *) \\"MAX PS\\",\\n\\t\\t(uint8_t *) \\"FAST PS\\"\\n\\t};\\n",
+    r"""\tconst uint8_t *apucPsMode[Param_PowerModeMax] = {
+\t\t(uint8_t *) "CAM",
+\t\t(uint8_t *) "MAX PS",
+\t\t(uint8_t *) "FAST PS"
+\t};
+""",
     "", "remove unused WLAN power-save labels")
 
 patch_exact(
