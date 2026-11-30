@@ -191,4 +191,47 @@ elif new_compat not in source:
     raise SystemExit("could not find compat_sys_call_table lookup block")
 
 fp.write_text(source)
-print("Applied 4.19 compatibility: nofault API shim + arm64 syscall table resolver.")
+
+# Linux 4.19 predates arm64 BTI PSTATE definitions. Clearing BTYPE is harmless
+# on these kernels and keeps the probe-return helper source-compatible.
+header = root / "susfs.h"
+hs = header.read_text()
+mask_guard = """#ifndef PSR_BTYPE_MASK
+#define PSR_BTYPE_MASK (0x3UL << 10)
+#endif
+"""
+if "ifndef PSR_BTYPE_MASK" not in hs:
+    anchor_h = "#include <linux/"
+    pos = hs.find(anchor_h)
+    if pos < 0:
+        raise SystemExit("could not locate include section in susfs.h")
+    line_end = hs.find("\\n", pos)
+    hs = hs[:line_end + 1] + "\\n" + mask_guard + hs[line_end + 1:]
+    header.write_text(hs)
+
+# Module symbol namespaces were introduced after Linux 4.19. Keep the import
+# on kernels that implement the macro, omit it on older kernels.
+main = root / "susfs_main.c"
+ms = main.read_text()
+ns_start = ms.find("#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)\\nMODULE_IMPORT_NS(")
+if ns_start >= 0:
+    ns_end_token = "MODULE_DESCRIPTION("
+    ns_end = ms.find(ns_end_token, ns_start)
+    if ns_end < 0:
+        raise SystemExit("could not find module description after namespace import")
+    ns_block = ms[ns_start:ns_end]
+    if "#ifdef MODULE_IMPORT_NS" not in ns_block:
+        wrapped = "#ifdef MODULE_IMPORT_NS\\n" + ns_block + "#endif /* MODULE_IMPORT_NS */\\n"
+        ms = ms[:ns_start] + wrapped + ms[ns_end:]
+        main.write_text(ms)
+elif "MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);" in ms:
+    # Handle a source variant with only the pre-6.13 spelling.
+    ms = ms.replace(
+        "MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);",
+        "#ifdef MODULE_IMPORT_NS\\nMODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);\\n#endif /* MODULE_IMPORT_NS */",
+        1)
+    main.write_text(ms)
+elif "MODULE_IMPORT_NS(" in ms and "#ifdef MODULE_IMPORT_NS" not in ms:
+    raise SystemExit("unrecognized MODULE_IMPORT_NS source layout")
+
+print("Applied 4.19 compatibility: nofault API shim, arm64 syscall resolver, BTI mask and namespace guard.")
