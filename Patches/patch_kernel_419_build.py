@@ -170,6 +170,13 @@ patch_exact(
     "remove unused WLAN chip_id local"
 )
 patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/cmd_buf.c",
+    "\t\tstruct TX_TCQ_STATUS *prTc = &prAdapter->rTxCtrl.rTc;\n",
+    "\t\tstruct TX_TCQ_STATUS *prTc = &prAdapter->rTxCtrl.rTc;\n\t\t(void)prTc;\n",
+    "keep TCQ status variable used when DBGLOG is compiled out"
+)
+
+patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic_tx.c",
     "\t\t\tuint32_t *pu4RawTxs =\n\t\t\t\t(uint32_t *)&prTxDone->aucRawTxS[0];\n",
     "",
