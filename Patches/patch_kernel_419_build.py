@@ -247,11 +247,15 @@ patch_exact(
     '\tint8_t *aucIp[2] = {"IPv4", "IPv6"};\n\tint8_t *aucProto[2] = {"UDP", "TCP"};\n',
     "", "remove unused WOW IP/protocol diagnostic label arrays")
 
-# The reset result is only consumed by the legacy non-WMT reset path.
-# Keep its declaration under the matching condition so modern WMT builds
-# do not fail with -Werror=unused-variable.
+# In this vendor driver DBGLOG may compile away, leaving fgResult unused.
+# Keep the original control-flow and explicitly consume diagnostic locals.
 patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_rst.c",
-    "\\tu_int8_t fgResult = FALSE;\\n\\tint32_t ret;\\n#if CFG_WMT_RESET_API_SUPPORT",
-    "#if !CFG_WMT_RESET_API_SUPPORT\\n\\tu_int8_t fgResult = FALSE;\\n#endif\\n\\tint32_t ret;\\n#if CFG_WMT_RESET_API_SUPPORT",
-    "scope reset result to legacy non-WMT path")
+    "\\tint32_t ret;\\n#if CFG_WMT_RESET_API_SUPPORT\\n\\t/* wlanOnAtReset(); */\\n\\tret = wifi_reset_end(rst->rst_data);",
+    "\\tint32_t ret;\\n#if CFG_WMT_RESET_API_SUPPORT\\n\\t/* wlanOnAtReset(); */\\n\\tret = wifi_reset_end(rst->rst_data);\\n\\t(void)ret;",
+    "mark reset return consumed for conninfra-disabled builds")
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_rst.c",
+    '\\tDBGLOG(INIT, STATE, "[SER][L0] flow end, fgResult=%d\\\\n", fgResult);',
+    '\\tDBGLOG(INIT, STATE, "[SER][L0] flow end, fgResult=%d\\\\n", fgResult);\\n\\t(void)fgResult;',
+    "retain reset result across compiled-out DBGLOG")
