@@ -254,9 +254,9 @@ patch_exact(
 # while marking the locals intentionally consumed for strict Clang -Werror builds.
 patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
-    "\tuint8_t ucCurEcoVer = wlanGetEcoVersion(\n\t\t\t\t      prGlueInfo->prAdapter);\n",
-    "\tuint8_t ucCurEcoVer = wlanGetEcoVersion(\n\t\t\t\t      prGlueInfo->prAdapter);\n\t(void)ucCurEcoVer;\n",
-    "retain firmware ECO diagnostic local when DBGLOG is disabled"
+    "\tuint8_t ucCurEcoVer = wlanGetEcoVersion(\n\t\t\t\t      prGlueInfo->prAdapter);\n\tu_int8_t fgResult = FALSE;\n\tint ret;\n",
+    "\tuint8_t ucCurEcoVer = wlanGetEcoVersion(\n\t\t\t\t      prGlueInfo->prAdapter);\n\tu_int8_t fgResult = FALSE;\n\tint ret;\n\t(void)ucCurEcoVer;\n",
+    "place firmware ECO diagnostic use after all declarations (C90)"
 )
 patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
@@ -266,7 +266,7 @@ patch_exact(
 )
 patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
-    "\tstruct WIFI_LINK_QUALITY_INFO *lq = &prAdapter->rLinkQualityInfo;\n",
-    "\tstruct WIFI_LINK_QUALITY_INFO *lq = &prAdapter->rLinkQualityInfo;\n\t(void)lq;\n",
-    "retain link quality diagnostic local when DBGLOG is disabled"
+    "\tstruct WIFI_LINK_QUALITY_INFO *lq = &prAdapter->rLinkQualityInfo;\n\tOS_SYSTIME now, last;\n\tint32_t period;\n\tuint8_t i, j;\n\tsigned long txDiffBytes[BSS_DEFAULT_NUM],\n\t\t    rxDiffBytes[BSS_DEFAULT_NUM],\n\t\t    rxDiffPkts[BSS_DEFAULT_NUM],\n\t\t    txDiffPkts[BSS_DEFAULT_NUM];\n\tunsigned long lastTxBytes, lastRxBytes, lastTxPkts, lastRxPkts;\n\tunsigned long currentTxBytes, currentRxBytes;\n\tunsigned long currentTxPkts, currentRxPkts;\n\tuint64_t throughput = 0;\n\tchar *buf = NULL, *head1, *head2, *head3, *head4;\n\tchar *pos = NULL, *end = NULL;\n\tuint32_t slen;\n",
+    "\tstruct WIFI_LINK_QUALITY_INFO *lq = &prAdapter->rLinkQualityInfo;\n\tOS_SYSTIME now, last;\n\tint32_t period;\n\tuint8_t i, j;\n\tsigned long txDiffBytes[BSS_DEFAULT_NUM],\n\t\t    rxDiffBytes[BSS_DEFAULT_NUM],\n\t\t    rxDiffPkts[BSS_DEFAULT_NUM],\n\t\t    txDiffPkts[BSS_DEFAULT_NUM];\n\tunsigned long lastTxBytes, lastRxBytes, lastTxPkts, lastRxPkts;\n\tunsigned long currentTxBytes, currentRxBytes;\n\tunsigned long currentTxPkts, currentRxPkts;\n\tuint64_t throughput = 0;\n\tchar *buf = NULL, *head1, *head2, *head3, *head4;\n\tchar *pos = NULL, *end = NULL;\n\tuint32_t slen;\n\t(void)lq;\n",
+    "place link quality diagnostic use after all declarations (C90)"
 )
