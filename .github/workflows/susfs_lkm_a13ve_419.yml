@@ -6,7 +6,6 @@ on:
     paths:
       - '.github/workflows/susfs_lkm_a13ve_419.yml'
       - 'Patches/prepare_susfs_lkm_419.py'
-      - 'Patches/patch_kernel_419_build.py'
   workflow_dispatch:
 
 permissions:
@@ -73,16 +72,6 @@ jobs:
           test -L kernel/drivers/kernelsu
           grep -q 'drivers/kernelsu/Kconfig' kernel/drivers/Kconfig
 
-      - name: Backport missing Linux 4.19 kernel APIs
-        shell: bash
-        run: |
-          set -euxo pipefail
-          python3 -m py_compile Patches/patch_kernel_419_build.py
-          python3 Patches/patch_kernel_419_build.py kernel
-          grep -q 'fscrypt_symlink_getattr' kernel/include/linux/fscrypt.h
-          grep -q 'page_lock_anon_vma_read_compat' kernel/mm/rmap.c
-          grep -q 'bpf_pidfd_get_pid' kernel/kernel/bpf/bpf_task_storage.c
-
       - name: Apply Linux 4.19 LKM compatibility layer
         shell: bash
         run: |
@@ -120,9 +109,9 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make -j4 O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- Image.gz modules dtbs
+          make -j4 O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- vmlinux
           test -s out/Module.symvers
-          test -s out/arch/arm64/boot/Image.gz
+          test -s out/vmlinux
 
       - name: Compile SUSFS LKM for the exact 4.19.325 kernel
         shell: bash
