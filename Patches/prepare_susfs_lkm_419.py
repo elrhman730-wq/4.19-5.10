@@ -253,4 +253,38 @@ ks = ks.replace(
 )
 kstat.write_text(ks)
 
+# Linux 4.19 uses struct file_operations for procfs entries; proc_ops arrived
+# in Linux 5.6. Keep both layouts selected by the target kernel version.
+proc_old = """static const struct proc_ops kstat_proc_ops = {
+\t.proc_open = kstat_proc_open,
+\t.proc_read = seq_read,
+\t.proc_write = kstat_proc_write,
+\t.proc_lseek = seq_lseek,
+\t.proc_release = single_release,
+};"""
+proc_new = """#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)
+static const struct proc_ops kstat_proc_ops = {
+\t.proc_open = kstat_proc_open,
+\t.proc_read = seq_read,
+\t.proc_write = kstat_proc_write,
+\t.proc_lseek = seq_lseek,
+\t.proc_release = single_release,
+};
+#else
+static const struct file_operations kstat_proc_ops = {
+\t.owner = THIS_MODULE,
+\t.open = kstat_proc_open,
+\t.read = seq_read,
+\t.write = kstat_proc_write,
+\t.llseek = seq_lseek,
+\t.release = single_release,
+};
+#endif"""
+if proc_old in ks:
+    ks = ks.replace(proc_old, proc_new, 1)
+elif proc_new not in ks:
+    raise SystemExit("could not find expected kstat proc_ops definition")
+ks = ks.replace("&kstat_proc_ops);", "&kstat_proc_ops);", 1)
+kstat.write_text(ks)
+
 print("Applied 4.19 compatibility: nofault API shim, arm64 syscall resolver, BTI mask and namespace guard.")
