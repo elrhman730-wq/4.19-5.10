@@ -339,12 +339,12 @@ if missing:
 # Fail closed if a future source file adds one of these APIs without a shim.
 all_source = "\n".join(p.read_text() for p in source_files)
 compat_text = compat.read_text()
-for token, description in (
-    ("kvfree_rcu(", "kvfree_rcu"),
-    ("TWA_RESUME", "task_work notification"),
-    ("struct proc_ops", "procfs operations"),
+for token, required, description in (
+    ("kvfree_rcu(", "#define kvfree_rcu", "kvfree_rcu"),
+    ("TWA_RESUME", "TWA_RESUME", "task_work notification"),
+    ("struct proc_ops", "proc_ops file_operations", "procfs operations"),
 ):
-    if token in all_source and description.split()[0] not in compat_text:
+    if token in all_source and required not in compat_text:
         raise SystemExit(f"{description} call sites exist without compatibility")
 
 print(f"Applied Linux 4.19 compatibility to all {len(source_files)} SUSFS translation units.")
