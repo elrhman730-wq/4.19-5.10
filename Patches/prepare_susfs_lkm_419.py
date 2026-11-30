@@ -375,8 +375,8 @@ if path_assert_start < 0 or path_assert_end < 0:
     raise SystemExit("path_notify static assertion source anchor mismatch")
 path_assert_end += len(path_assert_end_token)
 path_assert_block = ps[path_assert_start:path_assert_end]
-ps = (ps[:path_assert_start] + "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)\\n" +
-      path_assert_block + "\\n#endif" + ps[path_assert_end:])
+ps = (ps[:path_assert_start] + "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)\n" +
+      path_assert_block + "\n#endif" + ps[path_assert_end:])
 
 ps = replace_once(
     ps,
@@ -422,8 +422,15 @@ if "SUS_STATX_MNT_ID_OFFSET" not in ms:
 ms = ms.replace("offsetof(struct statx, stx_mnt_id)", "SUS_STATX_MNT_ID_OFFSET")
 ms = ms.replace("#define SUS_STATX_MNT_ID_OFFSET SUS_STATX_MNT_ID_OFFSET",
                 "#define SUS_STATX_MNT_ID_OFFSET offsetof(struct statx, stx_mnt_id)")
-if "offsetof(struct statx, stx_mnt_id)" in ms and "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)" not in ms:
-    raise SystemExit("unexpected unguarded stx_mnt_id member use")
+statx_compat_block = """#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
+#define SUS_STATX_MNT_ID_OFFSET offsetof(struct statx, __spare2)
+#else
+#define SUS_STATX_MNT_ID_OFFSET offsetof(struct statx, stx_mnt_id)
+#endif"""
+if statx_compat_block not in ms:
+    raise SystemExit("statx compatibility member is not correctly version-guarded")
+if ms.count("offsetof(struct statx, stx_mnt_id)") != 1:
+    raise SystemExit("unexpected raw stx_mnt_id references outside the guarded compatibility definition")
 
 # Linux 4.19 has a list-based namespace but no ns_lock or MNT_CURSOR.
 # A module cannot safely walk a live namespace: namespace_sem is static in
