@@ -229,8 +229,8 @@ patch_exact(
     "place firmware ECO diagnostic use after all declarations (C90)")
 patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
-		'\t\tchar *pucBssSubType =\n\t\t\tieee80211_is_beacon(prMgmtFrame->frame_control) ?\n\t\t\t"beacon" : "probe_resp";\n',
-    "\\t\\tchar *pucBssSubType =\\n\\t\\t\\tieee80211_is_beacon(prMgmtFrame->frame_control) ?\\n\\t\\t\\t\\\"beacon\\\" : \\"probe_resp\\";\\n\\t\\t(void)pucBssSubType;\\n",
+    '\t\tchar *pucBssSubType =\n\t\t\tieee80211_is_beacon(prMgmtFrame->frame_control) ?\n\t\t\t"beacon" : "probe_resp";\n',
+    '\t\tchar *pucBssSubType =\n\t\t\tieee80211_is_beacon(prMgmtFrame->frame_control) ?\n\t\t\t"beacon" : "probe_resp";\n\t\t(void)pucBssSubType;\n',
     "retain scan subtype diagnostic local when log_dbg is disabled")
 patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
@@ -242,5 +242,5 @@ patch_exact(
 # which compile away in the A13VE config. Remove the dead locals.
 patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_wext_priv.c",
-    "\\tint8_t *aucIp[2] = {\\"IPv4\\", \\"IPv6\\"};\\n\\tint8_t *aucProto[2] = {\\"UDP\\", \\"TCP\\"};\\n",
+    '\tint8_t *aucIp[2] = {"IPv4", "IPv6"};\n\tint8_t *aucProto[2] = {"UDP", "TCP"};\n',
     "", "remove unused WOW IP/protocol diagnostic label arrays")
