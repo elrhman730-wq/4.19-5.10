@@ -367,17 +367,17 @@ ps = replace_once(
     "static int sus_path_path_notify(const struct path *path, u64 mask,\n\t\t\t\tunsigned int obj_type);\n",
     "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)\nstatic int sus_path_path_notify(const struct path *path, u64 mask,\n\t\t\t\tunsigned int obj_type);\n#endif\n",
     "path_notify prototype")
-ps = replace_once(
-    ps,
-    '''static_assert(__builtin_types_compatible_p(LSM_HOOK_FN_TYPE(path_notify),
-\t\t\t\t\t\t   typeof(&sus_path_path_notify)),
-\t      "path_notify hook signature mismatch");''',
-    '''#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
-static_assert(__builtin_types_compatible_p(LSM_HOOK_FN_TYPE(path_notify),
-\t\t\t\t\t\t   typeof(&sus_path_path_notify)),
-\t      "path_notify hook signature mismatch");
-#endif''',
-    "path_notify static assertion")
+path_assert = 'static_assert(__builtin_types_compatible_p(LSM_HOOK_FN_TYPE(path_notify),'
+path_assert_start = ps.find(path_assert)
+path_assert_end_token = '"path_notify hook signature mismatch");'
+path_assert_end = ps.find(path_assert_end_token, path_assert_start)
+if path_assert_start < 0 or path_assert_end < 0:
+    raise SystemExit("path_notify static assertion source anchor mismatch")
+path_assert_end += len(path_assert_end_token)
+path_assert_block = ps[path_assert_start:path_assert_end]
+ps = (ps[:path_assert_start] + "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)\\n" +
+      path_assert_block + "\\n#endif" + ps[path_assert_end:])
+
 ps = replace_once(
     ps,
     '''static struct ksu_lsm_hook sus_path_notify_hook =
