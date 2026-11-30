@@ -208,7 +208,6 @@ jobs:
           name: SUSFS-LKM-A13VE-4.19-diagnostics-${{ github.run_id }}
           path: |
             diagnostics/
-            "$RUNNER_TEMP/susfs-diagnostics/full-build.log"
             SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
             kernel/out/.config
             kernel/out/Module.symvers
