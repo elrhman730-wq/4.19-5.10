@@ -21,6 +21,10 @@ compat.write_text(r'''/* SPDX-License-Identifier: GPL-2.0 */
 
 #include <linux/version.h>
 
+#include <linux/slab.h>
+#include <linux/rcupdate.h>
+#include <linux/types.h>
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
 #include <linux/uaccess.h>
 #ifndef copy_from_kernel_nofault
@@ -28,6 +32,31 @@ compat.write_text(r'''/* SPDX-License-Identifier: GPL-2.0 */
 #endif
 #ifndef copy_to_kernel_nofault
 #define copy_to_kernel_nofault(dst, src, size) probe_kernel_write((dst), (src), (size))
+#endif
+#endif
+
+/* Linux 4.19 task_work_add() takes a bool notify_resume argument. */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
+#ifndef TWA_RESUME
+#define TWA_RESUME true
+#endif
+#endif
+
+/* proc_ops was introduced in 5.6; map its fields onto 4.19 file_operations. */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0)
+#define proc_ops file_operations
+#define proc_open open
+#define proc_read read
+#define proc_write write
+#define proc_lseek llseek
+#define proc_release release
+#endif
+
+/* kvfree_rcu() is newer than 4.19. The affected call sites run in sleepable
+ * control paths (outside spinlocks); wait for readers, then release kvmalloc memory. */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
+#ifndef kvfree_rcu
+#define kvfree_rcu(ptr, rhf) do { synchronize_rcu(); kvfree(ptr); } while (0)
 #endif
 #endif
 
@@ -287,4 +316,4 @@ elif proc_new not in ks:
 ks = ks.replace("&kstat_proc_ops);", "&kstat_proc_ops);", 1)
 kstat.write_text(ks)
 
-print("Applied 4.19 compatibility: nofault API shim, arm64 syscall resolver, BTI mask and namespace guard.")
+print("Applied Linux 4.19 compatibility: nofault API, task_work, procfs, kvfree_rcu, arm64 syscall resolver, BTI mask and namespace guard.")
