@@ -324,3 +324,12 @@ patch_exact(
     "static const uint8_t *apucDebugNetdevState[] = {",
     "static const uint8_t *apucDebugNetdevState[] __maybe_unused = {",
     "preserve optional WLAN netdev diagnostic state labels")
+
+
+# NFC Beam parameters are used only by DBGLOG in this branch. When DBGLOG
+# compiles out, retain the pointer declaration and explicitly consume it.
+patch_exact(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_p2p_cfg80211.c",
+    "\\t\\t\\t\\t(struct NL80211_DRIVER_SET_NFC_PARAMS *)\\n\\t\\t\\t\\tdata;\\n",
+    "\\t\\t\\t\\t(struct NL80211_DRIVER_SET_NFC_PARAMS *)\\n\\t\\t\\t\\tdata;\\n\\t\\t\\t\\t(void)prParams;\\n",
+    "consume NFC diagnostic parameter when DBGLOG is disabled")
