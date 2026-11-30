@@ -422,7 +422,6 @@ if "SUS_STATX_MNT_ID_OFFSET" not in ms:
 ms = ms.replace("offsetof(struct statx, stx_mnt_id)", "SUS_STATX_MNT_ID_OFFSET")
 ms = ms.replace("#define SUS_STATX_MNT_ID_OFFSET SUS_STATX_MNT_ID_OFFSET",
                 "#define SUS_STATX_MNT_ID_OFFSET offsetof(struct statx, stx_mnt_id)")
-ms = ms.replace("offsetof(struct statx, stx_mnt_id)", "SUS_STATX_MNT_ID_OFFSET")
 if "offsetof(struct statx, stx_mnt_id)" in ms and "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)" not in ms:
     raise SystemExit("unexpected unguarded stx_mnt_id member use")
 
@@ -498,20 +497,3 @@ ms = replace_once(ms, '''    spin_unlock(&ns->ns_lock);
                       '''#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
     spin_unlock(&ns->ns_lock);
 #endif
-    sus_mount_ns_walk_end();
-    atomic_inc(&n_clone_walks);''',
-                      "clone learner unlock")
-
-# The main scanner already refuses work when sus_mount_ns_walk_begin() is false.
-# Guard its old-kernel ns_lock pair so 4.19 can compile the fail-closed path.
-ms = replace_once(ms,
-    "#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)\n    spin_lock(&ns->ns_lock);\n#endif",
-    "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)\n    spin_lock(&ns->ns_lock);\n#endif",
-    "mount scanner ns_lock acquire")
-ms = replace_once(ms,
-    "#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)\n    spin_unlock(&ns->ns_lock);\n#endif",
-    "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)\n    spin_unlock(&ns->ns_lock);\n#endif",
-    "mount scanner ns_lock release")
-mount_file.write_text(ms)
-
-print("Applied exact Linux 4.19 compatibility: path_notify omitted, statx uses reserved ABI slot, mount namespace traversal fails closed without namespace_sem/ns_lock.")
