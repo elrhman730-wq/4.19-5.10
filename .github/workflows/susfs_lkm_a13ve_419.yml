@@ -81,11 +81,11 @@ jobs:
           set -euxo pipefail
           # Repair the accidentally truncated tail of the compatibility script before syntax validation.
           cat >> Patches/prepare_susfs_lkm_419.py <<'PY'
-    atomic_inc(&n_clone_walks);'''
-                      "clone learner ns_lock")
-mount_file.write_text(ms)
-print("Applied Linux 4.19 structural compatibility; mount namespace traversal remains disabled on 4.19.")
-PY
+          atomic_inc(&n_clone_walks);'''
+                                "clone learner ns_lock")
+          mount_file.write_text(ms)
+          print("Applied Linux 4.19 structural compatibility; mount namespace traversal remains disabled on 4.19.")
+          PY
           python3 -m py_compile Patches/prepare_susfs_lkm_419.py
           python3 Patches/prepare_susfs_lkm_419.py susfs-lkm/kernel
           grep -q 'susfs_compat.h' susfs-lkm/kernel/Makefile
