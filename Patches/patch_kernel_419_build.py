@@ -229,7 +229,7 @@ patch_exact(
     "place firmware ECO diagnostic use after all declarations (C90)")
 patch_exact(
     "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
-    "\\t\\tchar *pucBssSubType =\\n\\t\\t\\tieee80211_is_beacon(prMgmtFrame->frame_control) ?\\n\\t\\t\\t\\\"beacon\\\" : \\"probe_resp\\";\\n",
+		'\t\tchar *pucBssSubType =\n\t\t\tieee80211_is_beacon(prMgmtFrame->frame_control) ?\n\t\t\t"beacon" : "probe_resp";\n',
     "\\t\\tchar *pucBssSubType =\\n\\t\\t\\tieee80211_is_beacon(prMgmtFrame->frame_control) ?\\n\\t\\t\\t\\\"beacon\\\" : \\"probe_resp\\";\\n\\t\\t(void)pucBssSubType;\\n",
     "retain scan subtype diagnostic local when log_dbg is disabled")
 patch_exact(
