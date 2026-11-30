@@ -192,8 +192,8 @@ patch_exact(
     "temporary DPMAIF tail pointer cast")
 patch_exact(
     "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
-    '"%08X(%04d): %016llX %016llX %016llX %016llX %016llX %016llX %016llX %016llX\\\\n",',
-    '"%p(%04d): %016llX %016llX %016llX %016llX %016llX %016llX %016llX %016llX\\\\n",',
+    '"%08X(%04d): %016llX %016llX %016llX %016llX %016llX %016llX %016llX %016llX\\n",',
+    '"%p(%04d): %016llX %016llX %016llX %016llX %016llX %016llX %016llX %016llX\\n",',
     "print full DPMAIF descriptor pointer")
 patch_exact(
     "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
