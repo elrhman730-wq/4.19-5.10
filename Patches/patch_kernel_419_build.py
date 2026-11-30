@@ -7,6 +7,8 @@ import sys
 root = Path(sys.argv[1]).resolve()
 
 def edit(path, old, new, label):
+    old = old.replace("\\n", "\n").replace("\\t", "\t")
+    new = new.replace("\\n", "\n").replace("\\t", "\t")
     p = root / path
     s = p.read_text()
     if new and new in s:
@@ -65,7 +67,7 @@ int fscrypt_symlink_getattr(const struct path *path, struct kstat *stat)
 }
 EXPORT_SYMBOL_GPL(fscrypt_symlink_getattr);
 """
-    hooks.write_text(hs.rstrip() + helper + "\\n")
+    hooks.write_text(hs.rstrip() + helper + "\n")
     print("applied: fscrypt implementation")
 else:
     print("already applied: fscrypt implementation")
@@ -130,6 +132,9 @@ bpf.write_text(bs)
 print("applied: BPF pidfd_get_pid compatibility")
 
 def patch_exact(path, old, new, label, *extra_labels):
+    if "ccci_hif_dpmaif.c" not in path:
+        old = old.replace("\\n", "\n").replace("\\t", "\t")
+        new = new.replace("\\n", "\n").replace("\\t", "\t")
     if extra_labels:
         label = extra_labels[-1]
     p = root / path
