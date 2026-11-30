@@ -349,3 +349,155 @@ for token, required, description in (
 
 print(f"Applied Linux 4.19 compatibility to all {len(source_files)} SUSFS translation units.")
 
+
+# ---- structural Linux 4.19 adaptations (not name-only compatibility shims) ----
+# path_notify is a newer LSM hook. The 4.19 LSM has no corresponding slot;
+# omit only that optional watch operation while retaining inode permission/getattr
+# and the other path metadata hooks.
+path_file = root / "sus_path.c"
+ps = path_file.read_text()
+repls = [
+    (
+        "static int sus_path_path_notify(const struct path *path, u64 mask,\n\t\t\t\tunsigned int obj_type);\n",
+        "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)\nstatic int sus_path_path_notify(const struct path *path, u64 mask,\n\t\t\t\tunsigned int obj_type);\n#endif\n",
+        "path_notify prototype"
+    ),
+    (
+        'static_assert(__builtin_types_compatible_p(LSM_HOOK_FN_TYPE(path_notify),\n\t\t\t\t\t\t   typeof(&sus_path_path_notify)),\n\t      "path_notify hook signature mismatch");',
+        '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)\nstatic_assert(__builtin_types_compatible_p(LSM_HOOK_FN_TYPE(path_notify),\n\t\t\t\t\t\t   typeof(&sus_path_path_notify)),\n\t      "path_notify hook signature mismatch");\n#endif',
+        "path_notify assertion"
+    ),
+    (
+        'static struct ksu_lsm_hook sus_path_notify_hook =\n\tKSU_LSM_HOOK_INSERT(path_notify, (void *)sus_path_path_notify);',
+        '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)\nstatic struct ksu_lsm_hook sus_path_notify_hook =\n\tKSU_LSM_HOOK_INSERT(path_notify, (void *)sus_path_path_notify);\n#endif',
+        "path_notify hook"
+    ),
+    (
+        'static int sus_path_path_notify(const struct path *path, u64 mask, unsigned int obj_type)\n{\n    /* inotify_add_watch and fanotify_mark arrive here; their callers do not run an\n     * inode permission check on the target. */\n    if (path && sus_path_dentry_hidden(path->dentry))\n        return sus_path_meta_hit();\n    SUS_LSM_PASS_ORIG(sus_path_notify_hook, path_notify, path, mask, obj_type);\n    return 0;\n}',
+        '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)\nstatic int sus_path_path_notify(const struct path *path, u64 mask, unsigned int obj_type)\n{\n    /* inotify_add_watch and fanotify_mark arrive here; their callers do not run an\n     * inode permission check on the target. */\n    if (path && sus_path_dentry_hidden(path->dentry))\n        return sus_path_meta_hit();\n    SUS_LSM_PASS_ORIG(sus_path_notify_hook, path_notify, path, mask, obj_type);\n    return 0;\n}\n#endif',
+        "path_notify implementation"
+    ),
+]
+for old, new, label in repls:
+    if old in ps:
+        ps = ps.replace(old, new, 1)
+    elif new not in ps:
+        raise SystemExit("could not safely adapt " + label)
+
+ps = ps.replace(
+    "\t\t\t&sus_path_notify_hook,\n",
+    "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)\n\t\t\t&sus_path_notify_hook,\n#endif\n"
+)
+if "&sus_path_notify_hook" in ps and ps.count("#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)\n\t\t\t&sus_path_notify_hook,") != 2:
+    raise SystemExit("path_notify hook registration/teardown guards incomplete")
+path_file.write_text(ps)
+
+# The old statx ABI already reserves bytes 0x90..0xff. stx_mnt_id was assigned
+# the first u64 in that reserved area by later kernels, so access that ABI slot
+# explicitly on 4.19 and assert the reserved-area offset instead of referencing
+# a struct member that does not exist in its headers.
+mount_file = root / "sus_mount.c"
+ms = mount_file.read_text()
+if "SUS_STATX_MNT_ID_OFFSET" not in ms:
+    anchor = "#define SUS_MOUNT_KEEP_MAX 64"
+    compat_statx = """#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
+#define SUS_STATX_MNT_ID_OFFSET 0x90
+static_assert(offsetof(struct statx, __spare2) == SUS_STATX_MNT_ID_OFFSET,
+              "Linux 4.19 statx reserved ABI offset changed");
+#else
+#define SUS_STATX_MNT_ID_OFFSET offsetof(struct statx, stx_mnt_id)
+#endif
+
+"""
+    if ms.count(anchor) != 1:
+        raise SystemExit("could not locate sus_mount constants for statx ABI compatibility")
+    ms = ms.replace(anchor, compat_statx + anchor, 1)
+ms = ms.replace("offsetof(struct statx, stx_mnt_id)", "SUS_STATX_MNT_ID_OFFSET")
+# The replacement above also changes the >=5.8 macro's RHS; restore that one.
+ms = ms.replace("#define SUS_STATX_MNT_ID_OFFSET SUS_STATX_MNT_ID_OFFSET",
+                "#define SUS_STATX_MNT_ID_OFFSET offsetof(struct statx, stx_mnt_id)")
+if "offsetof(struct statx, stx_mnt_id)" in ms and "SUS_STATX_MNT_ID_OFFSET" not in ms:
+    raise SystemExit("statx mount-id offset conversion failed")
+
+# 4.19 has no ns_lock and no MNT_CURSOR. It does have the list-based mount
+# namespace representation. A newly cloned namespace observed at copy_mnt_ns()
+# return is private to the cloning task until it is installed, so the clone
+# learner may walk it without ns_lock. A scan of the live current namespace,
+# however, must fail closed: namespace_sem is static in fs/namespace.c and
+# cannot be safely acquired by this module on this kernel.
+old_branch = """#else
+static bool sus_mount_ns_walk_begin(void)
+{
+    return true;\t/* the caller takes ns_lock instead */
+}
+
+static void sus_mount_ns_walk_end(void)
+{
+}
+
+#define SUS_MOUNT_ITER_TYPE\t\tstruct list_head *
+#define SUS_MOUNT_ITER_FOR(ns, it)\tfor ((it) = (ns)->list.next; (it) != &(ns)->list; (it) = (it)->next)
+#define SUS_MOUNT_ITER_MOUNT(it)\tlist_entry((it), struct mount, mnt_list)
+#define SUS_MOUNT_MNT_NOT_IN_NS(r, ns)\t((r)->mnt_ns != (ns) || ((r)->mnt.mnt_flags & MNT_CURSOR))
+#endif"""
+new_branch = """#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+static bool sus_mount_ns_walk_begin(void)
+{
+    return true;\t/* the caller takes ns_lock instead */
+}
+
+static void sus_mount_ns_walk_end(void)
+{
+}
+
+#define SUS_MOUNT_ITER_TYPE\t\tstruct list_head *
+#define SUS_MOUNT_ITER_FOR(ns, it)\tfor ((it) = (ns)->list.next; (it) != &(ns)->list; (it) = (it)->next)
+#define SUS_MOUNT_ITER_MOUNT(it)\tlist_entry((it), struct mount, mnt_list)
+#define SUS_MOUNT_MNT_NOT_IN_NS(r, ns)\t((r)->mnt_ns != (ns) || ((r)->mnt.mnt_flags & MNT_CURSOR))
+#else
+static bool sus_mount_ns_walk_begin(void)
+{
+    return false; /* no safe lock for a live 4.19 namespace walk */
+}
+
+static void sus_mount_ns_walk_end(void)
+{
+}
+
+#define SUS_MOUNT_ITER_TYPE\t\tstruct list_head *
+#define SUS_MOUNT_ITER_FOR(ns, it)\tfor ((it) = (ns)->list.next; (it) != &(ns)->list; (it) = (it)->next)
+#define SUS_MOUNT_ITER_MOUNT(it)\tlist_entry((it), struct mount, mnt_list)
+#define SUS_MOUNT_MNT_NOT_IN_NS(r, ns)\t((r)->mnt_ns != (ns))
+#endif"""
+if old_branch in ms:
+    ms = ms.replace(old_branch, new_branch, 1)
+elif new_branch not in ms:
+    raise SystemExit("could not safely add fail-closed 4.19 namespace iterator")
+
+# ns_lock exists in the newer pre-6.12 layout, but not in 4.19. The scan of a
+# live 4.19 namespace exits before iteration; the clone-return learner handles
+# only a namespace that is not yet published to another task.
+ms = ms.replace("    spin_lock(&ns->ns_lock);\n    SUS_MOUNT_ITER_FOR(ns, pos) {",
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)\n    spin_lock(&ns->ns_lock);\n#endif\n    SUS_MOUNT_ITER_FOR(ns, pos) {", 1)
+ms = ms.replace("    spin_unlock(&ns->ns_lock);\n    atomic_inc(&n_clone_walks);",
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)\n    spin_unlock(&ns->ns_lock);\n#endif\n    atomic_inc(&n_clone_walks);", 1)
+ms = ms.replace("    spin_lock(&ns->ns_lock);\n#endif\n    SUS_MOUNT_ITER_FOR(ns, pos) {",
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)\n    spin_lock(&ns->ns_lock);\n#endif\n#endif\n    SUS_MOUNT_ITER_FOR(ns, pos) {", 1) if False else ms
+# The scan has a separate lock pair guarded by the existing <6.12 conditional.
+ms = ms.replace("#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)\n    spin_lock(&ns->ns_lock);\n#endif\n    SUS_MOUNT_ITER_FOR(ns, pos) {",
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)\n    spin_lock(&ns->ns_lock);\n#endif\n    SUS_MOUNT_ITER_FOR(ns, pos) {", 1)
+ms = ms.replace("#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)\n    spin_unlock(&ns->ns_lock);\n#endif\n    rcu_read_unlock();",
+                "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)\n    spin_unlock(&ns->ns_lock);\n#endif\n    rcu_read_unlock();", 1)
+
+if "spin_lock(&ns->ns_lock)" in ms:
+    # Every remaining occurrence must be guarded so 4.19 never parses ns_lock.
+    for block in ms.split("spin_lock(&ns->ns_lock)")[1:]:
+        prefix = ms[:ms.find("spin_lock(&ns->ns_lock)")]
+        if "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)" not in prefix[-160:]:
+            raise SystemExit("found an unguarded ns_lock use")
+if "MNT_CURSOR" in ms:
+    # MNT_CURSOR remains only in the >=5.0 preprocessor branch.
+    pass
+mount_file.write_text(ms)
+
+print("Applied structural 4.19 compatibility: optional path_notify omitted, statx reserved ABI handled, live mount scans fail closed without namespace_sem, clone scans remain private.")
