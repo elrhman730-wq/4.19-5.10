@@ -212,9 +212,9 @@ patch_exact(
 p = root / "drivers/misc/mediatek/aee/mrdump/mboot_params.c"
 s = p.read_text()
 if "#include <linux/kernel.h>" not in s:
-    s = s.replace("#include <linux/init.h>", "#include <linux/init.h>\\n#include <linux/kernel.h>", 1)
-s = re.sub(r"(?m)^#\\s*define\\s+array_size\\b[^\\n]*\\n?", "", s)
-s = re.sub(r"\\barray_size\\((aee_rr_[A-Za-z0-9_]+)\\)", r"ARRAY_SIZE(\\1)", s)
+    s = s.replace("#include <linux/init.h>", "#include <linux/init.h>\n#include <linux/kernel.h>", 1)
+s = re.sub(r"(?m)^\s*#\s*define\s+array_size\b[^\n]*\n?", "", s)
+s = re.sub(r"\barray_size\((aee_rr_[A-Za-z0-9_]+)\)", r"ARRAY_SIZE(\1)", s)
 p.write_text(s)
 print("applied: replace vendor array_size macro with ARRAY_SIZE")
 
