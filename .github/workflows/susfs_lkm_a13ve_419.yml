@@ -185,3 +185,5 @@ jobs:
             susfs-undefined-symbols.txt
           if-no-files-found: error
           compression-level: 0
+
+# Re-run after gl_wext_priv debug-label and S5K4HAYX prototype fixes.
