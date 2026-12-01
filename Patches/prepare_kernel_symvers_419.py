@@ -21,7 +21,7 @@ def replace_once(path, old, new, label):
 # one-argument callback but left the callback member/call site at two args.
 replace_once(
     "include/linux/rmap.h",
-    "struct anon_vma *(*anon_lock)(struct page *page,\n\t\t\t\t      struct rmap_walk_control *rwc);",
+    "struct anon_vma *(*anon_lock)(struct page *page,\\n\\t\\t\\t\\t      struct rmap_walk_control *rwc);",
     "struct anon_vma *(*anon_lock)(struct page *page);",
     "rmap callback prototype",
 )
@@ -37,7 +37,7 @@ replace_once(
 replace_once(
     "include/linux/pid.h",
     "extern const struct file_operations pidfd_fops;",
-    "extern const struct file_operations pidfd_fops;\nextern struct pid *pidfd_get_pid(int fd, unsigned int *flags);",
+    "extern const struct file_operations pidfd_fops;\\nextern struct pid *pidfd_get_pid(int fd, unsigned int *flags);",
     "pidfd_get_pid declaration",
 )
 
@@ -48,6 +48,16 @@ replace_once(
     "while (!atomic_inc_not_zero(&((struct cred *)cred)->usage));",
     "while (!atomic_long_inc_not_zero(&((struct cred *)cred)->usage));",
     "credential usage atomic type",
+)
+
+# v4l2_m2m_prepare_buf() passed the userspace buffer where this tree's
+# videobuf2 API expects the media_device pointer. Match the adjacent qbuf()
+# implementation and pass the same device; this also makes vdev genuinely used.
+replace_once(
+    "drivers/media/v4l2-core/v4l2-mem2mem.c",
+    "ret = vb2_prepare_buf(vq, buf, NULL);",
+    "ret = vb2_prepare_buf(vq, vdev->v4l2_dev->mdev, buf);",
+    "videobuf2 prepare_buf media_device argument",
 )
 
 # The two encrypted-symlink getattr wrappers call fscrypt_symlink_getattr(),
@@ -62,7 +72,7 @@ for path in ("fs/ext4/symlink.c", "fs/f2fs/namei.c"):
         raise SystemExit(f"encrypted symlink getattr: expected one call in {path}, found {count}")
     p.write_text(data.replace(
         old,
-        "/* Legacy fscrypt has no symlink getattr helper. */\n\treturn 0;",
+        "/* Legacy fscrypt has no symlink getattr helper. */\\n\\treturn 0;",
         1,
     ))
 
