@@ -1,4 +1,5 @@
 name: Experimental SUSFS LKM 4.19 - Galaxy A13VE
+# Re-run after the latest narrowly scoped WLAN build-preparation fix.
 
 on:
   push:
