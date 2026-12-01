@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/susfs_lkm_a13ve_419.yml'
       - 'Patches/prepare_susfs_lkm_419.py'
+      - 'Patches/prepare_kernel_symvers_419.py'
   workflow_dispatch:
 
 permissions:
@@ -72,6 +73,15 @@ jobs:
           fi
           test -L kernel/drivers/kernelsu
           grep -q 'drivers/kernelsu/Kconfig' kernel/drivers/Kconfig
+
+      - name: Apply verified build-only fixes to pinned 4.19.325 source
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 -m py_compile Patches/prepare_kernel_symvers_419.py
+          python3 Patches/prepare_kernel_symvers_419.py
+          git -C kernel diff --check
+          git -C kernel diff -- include/linux/rmap.h mm/rmap.c include/linux/pid.h fs/ext4/symlink.c fs/f2fs/namei.c
 
       - name: Apply Linux 4.19 LKM compatibility layer
         shell: bash
