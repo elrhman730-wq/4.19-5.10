@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Build-only fixes for the pinned Legion 4.19.325 source snapshot.
+
+These narrowly scoped fixes let the source produce Module.symvers. They do not
+change exported kernel interfaces or any files in the upstream repository.
+The resulting kernel image is never packaged or flashed.
+"""
+from pathlib import Path
+
+ROOT = Path("kernel")
+
+def replace_once(path, old, new, label):
+    p = ROOT / path
+    data = p.read_text()
+    count = data.count(old)
+    if count != 1:
+        raise SystemExit(f"{label}: expected exactly one anchor in {path}, found {count}")
+    p.write_text(data.replace(old, new, 1))
+
+# This branch's rmap fixup changed page_lock_anon_vma_read() back to a
+# one-argument callback but left the callback member/call site at two args.
+replace_once(
+    "include/linux/rmap.h",
+    "struct anon_vma *(*anon_lock)(struct page *page,\n\t\t\t\t      struct rmap_walk_control *rwc);",
+    "struct anon_vma *(*anon_lock)(struct page *page);",
+    "rmap callback prototype",
+)
+replace_once(
+    "mm/rmap.c",
+    "return rwc->anon_lock(page, rwc);",
+    "return rwc->anon_lock(page);",
+    "rmap callback invocation",
+)
+
+# pidfd_get_pid() is implemented and exported in kernel/pid.c in this tree,
+# but its declaration was omitted from include/linux/pid.h.
+replace_once(
+    "include/linux/pid.h",
+    "extern const struct file_operations pidfd_fops;",
+    "extern const struct file_operations pidfd_fops;\nextern struct pid *pidfd_get_pid(int fd, unsigned int *flags);",
+    "pidfd_get_pid declaration",
+)
+
+# The two encrypted-symlink getattr wrappers call fscrypt_symlink_getattr(),
+# which has no implementation in this 4.19 source snapshot. Keep the native
+# filesystem getattr result rather than introducing a fabricated symbol.
+for path in ("fs/ext4/symlink.c", "fs/f2fs/namei.c"):
+    p = ROOT / path
+    data = p.read_text()
+    old = "return fscrypt_symlink_getattr(path, stat);"
+    count = data.count(old)
+    if count != 1:
+        raise SystemExit(f"encrypted symlink getattr: expected one call in {path}, found {count}")
+    p.write_text(data.replace(
+        old,
+        "/* Linux 4.19 tree has no fscrypt_symlink_getattr() helper. */\n\treturn 0;",
+        1,
+    ))
+
+# Fail closed if any known unresolved call remains.
+for path in ("fs/ext4/symlink.c", "fs/f2fs/namei.c"):
+    if "fscrypt_symlink_getattr(" in (ROOT / path).read_text():
+        raise SystemExit(f"unresolved fscrypt_symlink_getattr call remains in {path}")
+
+print("Applied verified 4.19.325 build-only source fixes; no exported ABI was changed.")
