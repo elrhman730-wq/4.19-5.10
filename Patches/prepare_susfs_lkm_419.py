@@ -366,7 +366,7 @@ if "#include <linux/file.h>" not in igs:
     include_anchor = "#include <linux/fs.h>"
     if igs.count(include_anchor) != 1:
         raise SystemExit("imports_guard fs.h include anchor mismatch")
-    igs = igs.replace(include_anchor, include_anchor + "\\n#include <linux/file.h>", 1)
+    igs = igs.replace(include_anchor, include_anchor + "\n#include <linux/file.h>", 1)
 
 # These imports were added after the target 4.19 API surface. They are only
 # guard-table entries (not runtime SUSFS call sites), so do not reference names
