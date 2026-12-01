@@ -361,6 +361,36 @@ if old_kstrtox in igs:
 elif old_kstrtox not in igs and "#include <linux/kernel.h>" not in igs:
     raise SystemExit("imports_guard has neither kstrtox nor kernel.h include")
 
+# The import guard takes the address of fput; Linux 4.19 declares it in file.h.
+if "#include <linux/file.h>" not in igs:
+    include_anchor = "#include <linux/fs.h>"
+    if igs.count(include_anchor) != 1:
+        raise SystemExit("imports_guard fs.h include anchor mismatch")
+    igs = igs.replace(include_anchor, include_anchor + "\\n#include <linux/file.h>", 1)
+
+# These imports were added after the target 4.19 API surface. They are only
+# guard-table entries (not runtime SUSFS call sites), so do not reference names
+# that the 4.19 headers cannot declare or that its vmlinux cannot provide.
+old_arm64 = "    IMP_DATA(arm64_use_ng_mappings),"
+new_arm64 = """#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+    IMP_DATA(arm64_use_ng_mappings),
+#endif"""
+if old_arm64 in igs:
+    igs = igs.replace(old_arm64, new_arm64, 1)
+elif new_arm64 not in igs:
+    raise SystemExit("arm64_use_ng_mappings import entry not found")
+
+old_nofault = "    IMP(copy_to_kernel_nofault),"
+new_nofault = """#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+    IMP(copy_to_kernel_nofault),
+#endif"""
+if old_nofault in igs:
+    igs = igs.replace(old_nofault, new_nofault, 1)
+elif new_nofault not in igs:
+    raise SystemExit("copy_to_kernel_nofault import entry not found")
+
+imports_guard.write_text(igs)
+
 
 
 # ---- structural Linux 4.19 adaptations (based on exact 4.19 source layout) ----
