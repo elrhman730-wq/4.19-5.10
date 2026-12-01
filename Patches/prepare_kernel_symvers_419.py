@@ -148,6 +148,21 @@ replace_once(
     "MediaTek WLAN unused chip_id local",
 )
 
+# The WLAN power-save mode names are consumed only by DBGLOG. When the
+# vendor logging configuration compiles DBGLOG out, Clang sees the table as
+# unused. Keep the table and its logging behavior intact when enabled.
+replace_once(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_oid.c",
+    "const uint8_t *apucPsMode[Param_PowerModeMax] = {",
+    "const uint8_t *apucPsMode[Param_PowerModeMax] __maybe_unused = {",
+    "MediaTek WLAN power-save debug-only mode names",
+)
+
+# Validate the debug-only table annotation without disabling diagnostics.
+wlan_oid = (ROOT / "drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_oid.c").read_text()
+if "const uint8_t *apucPsMode[Param_PowerModeMax] __maybe_unused = {" not in wlan_oid:
+    raise SystemExit("WLAN power-save debug table unused-variable annotation validation failed")
+
 # Validate these exact warning sources are fixed without weakening diagnostics.
 adapter = (ROOT / "drivers/misc/mediatek/connectivity/common/wmt_build_in_adapter.c").read_text()
 wlan = (ROOT / "drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_lib.c").read_text()
