@@ -481,6 +481,25 @@ static void sus_mount_ns_walk_end(void)
 #endif'''
 ms = replace_once(ms, old_ns, new_ns, "4.19 mount namespace iterator")
 
+# The primary namespace scanner has its own version guard. Linux 4.19 has no
+# mnt_namespace::ns_lock at all; retain the lock only where the field exists
+# (5.0 through 6.11). The 4.19 walk is already rejected by walk_begin().
+old_lock = """#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)
+    spin_lock(&ns->ns_lock);
+#endif"""
+new_lock = """#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)
+    spin_lock(&ns->ns_lock);
+#endif"""
+old_unlock = """#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)
+    spin_unlock(&ns->ns_lock);
+#endif"""
+new_unlock = """#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)
+    spin_unlock(&ns->ns_lock);
+#endif"""
+ms = replace_once(ms, old_lock, new_lock, "namespace scanner ns_lock guard")
+ms = replace_once(ms, old_unlock, new_unlock, "namespace scanner ns_unlock guard")
+
+
 # Clone-learning function is also disabled on 4.19; its caller must never
 # reach the list traversal without the unavailable namespace lock.
 old_learn = '''static void sus_mount_learn_ns(struct mnt_namespace *ns)
