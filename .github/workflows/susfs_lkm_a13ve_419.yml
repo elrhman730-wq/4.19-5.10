@@ -1,5 +1,5 @@
 name: Experimental SUSFS LKM 4.19 - Galaxy A13VE
-# Re-run after the latest WLAN command-buffer debug-only warning fix.
+# Re-run after gl_kal debug-only unused-variable fixes.
 
 on:
   push:
