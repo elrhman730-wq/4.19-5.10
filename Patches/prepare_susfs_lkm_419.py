@@ -349,6 +349,19 @@ for token, required, description in (
 
 print(f"Applied Linux 4.19 compatibility to all {len(source_files)} SUSFS translation units.")
 
+# Linux 4.19 declares kstrto* interfaces from linux/kernel.h; the separate
+# linux/kstrtox.h header does not exist in this kernel tree. imports_guard.c
+# already includes linux/kernel.h, so drop only the unavailable redundant include.
+imports_guard = root / "imports_guard.c"
+igs = imports_guard.read_text()
+old_kstrtox = "#include <linux/kstrtox.h>"
+if old_kstrtox in igs:
+    igs = igs.replace(old_kstrtox + "\\n", "", 1)
+    imports_guard.write_text(igs)
+elif old_kstrtox not in igs and "#include <linux/kernel.h>" not in igs:
+    raise SystemExit("imports_guard has neither kstrtox nor kernel.h include")
+
+
 
 # ---- structural Linux 4.19 adaptations (based on exact 4.19 source layout) ----
 # path_notify is absent from the 4.19 LSM hook table. Guard every declaration,
