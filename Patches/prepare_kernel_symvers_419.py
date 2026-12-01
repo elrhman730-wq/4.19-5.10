@@ -53,7 +53,7 @@ for path in ("fs/ext4/symlink.c", "fs/f2fs/namei.c"):
         raise SystemExit(f"encrypted symlink getattr: expected one call in {path}, found {count}")
     p.write_text(data.replace(
         old,
-        "/* Linux 4.19 tree has no fscrypt_symlink_getattr() helper. */\n\treturn 0;",
+        "/* Legacy fscrypt has no symlink getattr helper. */\n\treturn 0;",
         1,
     ))
 
