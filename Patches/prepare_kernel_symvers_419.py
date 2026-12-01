@@ -184,3 +184,19 @@ if "static unsigned int gConnAdpDbgLvl __maybe_unused = CONNADP_LOG_INFO;" not i
     raise SystemExit("connection adapter unused-variable annotation validation failed")
 if "uint32_t chip_id = prChipInfo->chip_id;" in wlan:
     raise SystemExit("unused WLAN chip_id local remains")
+
+
+# In the vendor command-buffer dump path, prTc is referenced only by DBGLOG.
+# With diagnostic logging compiled out, retain the pointer declaration but mark
+# it intentionally unused; do not weaken the global warning policy.
+replace_once(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/cmd_buf.c",
+    "\t\tstruct TX_TCQ_STATUS *prTc = &prAdapter->rTxCtrl.rTc;",
+    "\t\tstruct TX_TCQ_STATUS *prTc __maybe_unused = &prAdapter->rTxCtrl.rTc;",
+    "MediaTek WLAN command-buffer debug-only TX queue status",
+)
+
+cmd_buf = (ROOT / "drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/cmd_buf.c").read_text()
+if "\t\tstruct TX_TCQ_STATUS *prTc __maybe_unused = &prAdapter->rTxCtrl.rTc;" not in cmd_buf:
+    raise SystemExit("WLAN command-buffer debug-only prTc annotation validation failed")
+
