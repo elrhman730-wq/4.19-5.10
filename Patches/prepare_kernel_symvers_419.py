@@ -200,3 +200,36 @@ cmd_buf = (ROOT / "drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/cmd_bu
 if "\t\tstruct TX_TCQ_STATUS *prTc __maybe_unused = &prAdapter->rTxCtrl.rTc;" not in cmd_buf:
     raise SystemExit("WLAN command-buffer debug-only prTc annotation validation failed")
 
+
+
+# These vendor WLAN locals are consumed only by diagnostic/performance
+# logging configurations. In this build those call sites are compiled out;
+# annotate the locals explicitly without weakening the global -Werror policy.
+replace_once(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
+    "\tuint8_t ucCurEcoVer = wlanGetEcoVersion(\n\t\t\t\t      prGlueInfo->prAdapter);",
+    "\tuint8_t ucCurEcoVer __maybe_unused = wlanGetEcoVersion(\n\t\t\t\t      prGlueInfo->prAdapter);",
+    "WLAN firmware ECO debug-only variable",
+)
+replace_once(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
+    "\t\tchar *pucBssSubType =\n\t\t\tieee80211_is_beacon(prMgmtFrame->frame_control) ?",
+    "\t\tchar *pucBssSubType __maybe_unused =\n\t\t\tieee80211_is_beacon(prMgmtFrame->frame_control) ?",
+    "WLAN scan subtype debug-only string",
+)
+replace_once(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c",
+    "\tstruct WIFI_LINK_QUALITY_INFO *lq = &prAdapter->rLinkQualityInfo;",
+    "\tstruct WIFI_LINK_QUALITY_INFO *lq __maybe_unused = &prAdapter->rLinkQualityInfo;",
+    "WLAN performance monitor debug-only link quality pointer",
+)
+
+# Validate each narrowly scoped annotation in the pinned vendor source.
+gl_kal = (ROOT / "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_kal.c").read_text()
+for expected in (
+    "uint8_t ucCurEcoVer __maybe_unused = wlanGetEcoVersion(",
+    "char *pucBssSubType __maybe_unused =",
+    "struct WIFI_LINK_QUALITY_INFO *lq __maybe_unused =",
+):
+    if expected not in gl_kal:
+        raise SystemExit(f"WLAN gl_kal debug-only variable validation failed: {expected}")
