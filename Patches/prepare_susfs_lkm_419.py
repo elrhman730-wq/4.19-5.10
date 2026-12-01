@@ -566,9 +566,12 @@ ms = replace_once(ms, '''    spin_unlock(&ns->ns_lock);
                       '''#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
     spin_unlock(&ns->ns_lock);
 #endif
+    atomic_inc(&n_clone_walks);''',
+                      "clone learner ns_unlock")
+mount_file.write_text(ms)
 
-// Linux 4.19 arm64 predates these pt_regs helpers.  Their arm64 ABI is
-// simply x0 for the return value and x0..x7 for kernel arguments.
+# Linux 4.19 arm64 predates these pt_regs helpers. Their ABI uses x0
+# for the return value and x0..x7 for syscall arguments.
 compat = root / "susfs_compat.h"
 cs = compat.read_text()
 arm64_419 = r"""
@@ -583,22 +586,20 @@ arm64_419 = r"""
 #endif
 #ifndef copy_from_user_nofault
 static inline long susfs_copy_from_user_nofault_419(void *dst,
-						     const void __user *src,
-						     size_t size)
+                                                     const void __user *src,
+                                                     size_t size)
 {
-	long ret;
-	pagefault_disable();
-	ret = __copy_from_user_inatomic(dst, src, size);
-	pagefault_enable();
-	return ret;
+    long ret;
+    pagefault_disable();
+    ret = __copy_from_user_inatomic(dst, src, size);
+    pagefault_enable();
+    return ret;
 }
 #define copy_from_user_nofault susfs_copy_from_user_nofault_419
 #endif
 #endif
 """
 if "susfs_copy_from_user_nofault_419" not in cs:
-    cs = cs.replace("#endif\n", arm64_419 + "\n#endif\n", 1) if False else cs
-    # Insert before the final include guard terminator, not an inner version guard.
     pos = cs.rfind("#endif")
     if pos < 0:
         raise SystemExit("compat header final guard missing")
@@ -608,4 +609,4 @@ if "susfs_copy_from_user_nofault_419" not in cs:
 for token in ("regs_set_return_value", "regs_get_kernel_argument", "copy_from_user_nofault"):
     if token not in compat.read_text():
         raise SystemExit("missing Linux 4.19 compatibility shim: " + token)
-print("Added Linux 4.19 arm64 pt_regs and nofault-usercopy compatibility shims.")
+print("Completed Linux 4.19 mount guard and arm64 compatibility patch.")
