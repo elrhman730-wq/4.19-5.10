@@ -356,7 +356,7 @@ imports_guard = root / "imports_guard.c"
 igs = imports_guard.read_text()
 old_kstrtox = "#include <linux/kstrtox.h>"
 if old_kstrtox in igs:
-    igs = igs.replace(old_kstrtox + "\\n", "", 1)
+    igs = igs.replace(old_kstrtox, "", 1)
     imports_guard.write_text(igs)
 elif old_kstrtox not in igs and "#include <linux/kernel.h>" not in igs:
     raise SystemExit("imports_guard has neither kstrtox nor kernel.h include")
