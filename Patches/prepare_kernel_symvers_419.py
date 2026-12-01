@@ -99,3 +99,30 @@ for array_name in ("aee_rr_last_xxx", "aee_rr_show", "aee_rr_show_cpu"):
     )
 
 print("Applied verified 4.19.325 build-only source fixes; no exported ABI was changed.")
+
+
+# MediaTek DPMAIF diagnostic code printed arm64 pointers through u32, which
+# truncates the address and is rejected by Clang's -Wpointer-to-int-cast.
+# Preserve the full 64-bit address and use a matching 64-bit format specifier.
+replace_once(
+    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
+    'DPMA_DRB_DATA_INFO("%08X(%04d): %016llX %016llX %016llX %016llX %016llX %016llX %016llX %016llX\\n",\n\t\t\t(u32)data_64ptr, (i * 8),',
+    'DPMA_DRB_DATA_INFO("%016llX(%04d): %016llX %016llX %016llX %016llX %016llX %016llX %016llX %016llX\\n",\n\t\t\t(unsigned long long)(unsigned long)data_64ptr, (i * 8),',
+    "MediaTek DPMAIF 64-bit data pointer logging",
+)
+replace_once(
+    "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c",
+    'DPMA_DRB_DATA_INFO("%08X(%04d):", (u32)data_8ptr, count * 8);',
+    'DPMA_DRB_DATA_INFO("%016llX(%04d):", (unsigned long long)(unsigned long)data_8ptr, count * 8);',
+    "MediaTek DPMAIF 64-bit tail pointer logging",
+)
+
+# Fail closed: the known truncating pointer casts must not survive the patch.
+dpmaif = (ROOT / "drivers/misc/mediatek/eccci/hif/ccci_hif_dpmaif.c").read_text()
+for bad in ("(u32)data_64ptr", "(u32)data_8ptr"):
+    if bad in dpmaif:
+        raise SystemExit(f"unsafe DPMAIF pointer truncation remains: {bad}")
+if dpmaif.count("(unsigned long long)(unsigned long)data_64ptr") != 1:
+    raise SystemExit("DPMAIF 64-bit main pointer conversion validation failed")
+if dpmaif.count("(unsigned long long)(unsigned long)data_8ptr") != 1:
+    raise SystemExit("DPMAIF 64-bit tail pointer conversion validation failed")
