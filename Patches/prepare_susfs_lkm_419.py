@@ -610,3 +610,57 @@ for token in ("regs_set_return_value", "regs_get_kernel_argument", "copy_from_us
     if token not in compat.read_text():
         raise SystemExit("missing Linux 4.19 compatibility shim: " + token)
 print("Completed Linux 4.19 mount guard and arm64 compatibility patch.")
+
+
+# Linux 4.19 lacks openat2 RESOLVE_* lookup flags. Preserve the original
+# syscall behavior instead of redirecting requests with weaker semantics.
+or_entry = root / "susfs_or_entry.c"
+oe = or_entry.read_text()
+lookup_comment = "/* The lookup flags for the source path, translated the way the kernel translates them"
+lookup_guard = """/* openat2 RESOLVE_* enforcement is not available on Linux 4.19. */
+#if !defined(LOOKUP_NO_XDEV) || !defined(LOOKUP_NO_MAGICLINKS) || \\
+    !defined(LOOKUP_NO_SYMLINKS) || !defined(LOOKUP_BENEATH) || \\
+    !defined(LOOKUP_IN_ROOT)
+#define SUSFS_OR_UNSUPPORTED_LOOKUP_RESOLVE (SUSFS_RESOLVE_NO_XDEV | \\
+    SUSFS_RESOLVE_NO_MAGICLINKS | SUSFS_RESOLVE_NO_SYMLINKS | \\
+    SUSFS_RESOLVE_BENEATH | SUSFS_RESOLVE_IN_ROOT)
+#else
+#define SUSFS_OR_UNSUPPORTED_LOOKUP_RESOLVE 0
+#endif
+
+"""
+if lookup_guard not in oe:
+    if oe.count(lookup_comment) != 1:
+        raise SystemExit("openat2 lookup-flags comment anchor mismatch")
+    oe = oe.replace(lookup_comment, lookup_guard + lookup_comment, 1)
+
+mappings = (
+    ("\tif (resolve & SUSFS_RESOLVE_NO_XDEV)\n\t\tlflags |= LOOKUP_NO_XDEV;",
+     "#ifdef LOOKUP_NO_XDEV\n\tif (resolve & SUSFS_RESOLVE_NO_XDEV)\n\t\tlflags |= LOOKUP_NO_XDEV;\n#endif"),
+    ("\tif (resolve & SUSFS_RESOLVE_NO_MAGICLINKS)\n\t\tlflags |= LOOKUP_NO_MAGICLINKS;",
+     "#ifdef LOOKUP_NO_MAGICLINKS\n\tif (resolve & SUSFS_RESOLVE_NO_MAGICLINKS)\n\t\tlflags |= LOOKUP_NO_MAGICLINKS;\n#endif"),
+    ("\tif (resolve & SUSFS_RESOLVE_NO_SYMLINKS)\n\t\tlflags |= LOOKUP_NO_SYMLINKS;",
+     "#ifdef LOOKUP_NO_SYMLINKS\n\tif (resolve & SUSFS_RESOLVE_NO_SYMLINKS)\n\t\tlflags |= LOOKUP_NO_SYMLINKS;\n#endif"),
+    ("\tif (resolve & SUSFS_RESOLVE_BENEATH)\n\t\tlflags |= LOOKUP_BENEATH;",
+     "#ifdef LOOKUP_BENEATH\n\tif (resolve & SUSFS_RESOLVE_BENEATH)\n\t\tlflags |= LOOKUP_BENEATH;\n#endif"),
+    ("\tif (resolve & SUSFS_RESOLVE_IN_ROOT)\n\t\tlflags |= LOOKUP_IN_ROOT;",
+     "#ifdef LOOKUP_IN_ROOT\n\tif (resolve & SUSFS_RESOLVE_IN_ROOT)\n\t\tlflags |= LOOKUP_IN_ROOT;\n#endif"),
+)
+for old, new in mappings:
+    if old in oe:
+        oe = oe.replace(old, new, 1)
+    elif new not in oe:
+        raise SystemExit("openat2 lookup flag mapping anchor mismatch: " + old)
+
+resolve_anchor = "\t\tif (how.resolve & ~SUSFS_OR_KNOWN_RESOLVE)\n\t\t\treturn SUSFS_OR_ENTRY_PASS;"
+resolve_guard = resolve_anchor + (
+    "\n\t\t/* 4.19 cannot enforce these RESOLVE_* constraints. */"
+    "\n\t\tif (how.resolve & SUSFS_OR_UNSUPPORTED_LOOKUP_RESOLVE)"
+    "\n\t\t\treturn SUSFS_OR_ENTRY_PASS;"
+)
+if resolve_guard not in oe:
+    if oe.count(resolve_anchor) != 1:
+        raise SystemExit("openat2 resolve validation anchor mismatch")
+    oe = oe.replace(resolve_anchor, resolve_guard, 1)
+or_entry.write_text(oe)
+print("Applied openat2 fail-closed compatibility.")
