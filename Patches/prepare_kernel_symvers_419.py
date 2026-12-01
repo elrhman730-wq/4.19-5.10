@@ -41,6 +41,15 @@ replace_once(
     "pidfd_get_pid declaration",
 )
 
+# cred->usage is atomic_long_t in this tree; use the matching atomic-long
+# helper instead of the atomic_t helper (which is a hard type mismatch).
+replace_once(
+    "kernel/cred.c",
+    "while (!atomic_inc_not_zero(&((struct cred *)cred)->usage));",
+    "while (!atomic_long_inc_not_zero(&((struct cred *)cred)->usage));",
+    "credential usage atomic type",
+)
+
 # The two encrypted-symlink getattr wrappers call fscrypt_symlink_getattr(),
 # which has no implementation in this 4.19 source snapshot. Keep the native
 # filesystem getattr result rather than introducing a fabricated symbol.
