@@ -18,7 +18,6 @@ jobs:
     timeout-minutes: 120
     env:
       KERNEL_REPO: https://github.com/AlfCraft07/android_kernel_samsung_mt6768-k419.git
-      KERNEL_REF: 20261019
       KERNEL_COMMIT: 7da9426f14d954102489231002eb6a12509c509e
       LKM_REPO: https://github.com/LowKeyMerlin/susfs4ksu-lkm.git
       LKM_REF: v1.0.2
@@ -35,7 +34,7 @@ jobs:
         run: |
           set -euxo pipefail
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache cpio flex git kmod libelf-dev libssl-dev rsync zip unzip wget curl ca-certificates gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu device-tree-compiler python3 python3-pip
+          sudo apt-get install -y bc bison build-essential ccache cpio flex git kmod libelf-dev libssl-dev rsync zip unzip wget curl ca-certificates gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu device-tree-compiler python3
           mkdir -p "$HOME/toolchains"
           git clone --depth=1 https://github.com/kdrag0n/proton-clang.git "$HOME/toolchains/clang"
           echo "$HOME/toolchains/clang/bin" >> "$GITHUB_PATH"
@@ -58,7 +57,6 @@ jobs:
           test -s susfs-lkm/kernel/Makefile
           test -s susfs-lkm/tools/pack_module.py
 
-          # The pinned Legion tree does not include KernelSU; add the official legacy driver.
           git clone --filter=blob:none --no-checkout "$KSU_REPO" KernelSU-Next
           git -C KernelSU-Next fetch --depth=1 origin "$KSU_COMMIT"
           git -C KernelSU-Next checkout --detach "$KSU_COMMIT"
@@ -79,69 +77,6 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          # Complete the compatibility script's final replacement and close its Python block.
-          cat >> Patches/prepare_susfs_lkm_419.py <<'PY'
-              atomic_inc(&n_clone_walks);''',
-                      "clone learner ns_lock")
-          mount_file.write_text(ms)
-          
-          # Linux 4.19 predates the openat2 RESOLVE_* lookup flags. Compile
-          # without them and fail closed for requests whose path constraints
-          # cannot be enforced by this kernel's filename_lookup().
-          or_entry = Path("susfs-lkm/kernel/susfs_or_entry.c")
-          oe = or_entry.read_text()
-          lookup_comment = "/* The lookup flags for the source path, translated the way the kernel translates them"
-          lookup_guard = """/* The lookup flags used by openat2 RESOLVE_* arrived after Linux 4.19.
-           * Keep requests requiring absent semantics on the original syscall path. */
-          #if !defined(LOOKUP_NO_XDEV) || !defined(LOOKUP_NO_MAGICLINKS) || \\
-              !defined(LOOKUP_NO_SYMLINKS) || !defined(LOOKUP_BENEATH) || \\
-              !defined(LOOKUP_IN_ROOT)
-          #define SUSFS_OR_UNSUPPORTED_LOOKUP_RESOLVE (SUSFS_RESOLVE_NO_XDEV | \\
-              SUSFS_RESOLVE_NO_MAGICLINKS | SUSFS_RESOLVE_NO_SYMLINKS | \\
-              SUSFS_RESOLVE_BENEATH | SUSFS_RESOLVE_IN_ROOT)
-          #else
-          #define SUSFS_OR_UNSUPPORTED_LOOKUP_RESOLVE 0
-          #endif
-
-          """
-          if lookup_guard not in oe:
-              if oe.count(lookup_comment) != 1:
-                  raise SystemExit("openat2 lookup-flags comment anchor mismatch")
-              oe = oe.replace(lookup_comment, lookup_guard + lookup_comment, 1)
-
-          mappings = (
-              ("\tif (resolve & SUSFS_RESOLVE_NO_XDEV)\n\t\tlflags |= LOOKUP_NO_XDEV;",
-               "#ifdef LOOKUP_NO_XDEV\n\tif (resolve & SUSFS_RESOLVE_NO_XDEV)\n\t\tlflags |= LOOKUP_NO_XDEV;\n#endif"),
-              ("\tif (resolve & SUSFS_RESOLVE_NO_MAGICLINKS)\n\t\tlflags |= LOOKUP_NO_MAGICLINKS;",
-               "#ifdef LOOKUP_NO_MAGICLINKS\n\tif (resolve & SUSFS_RESOLVE_NO_MAGICLINKS)\n\t\tlflags |= LOOKUP_NO_MAGICLINKS;\n#endif"),
-              ("\tif (resolve & SUSFS_RESOLVE_NO_SYMLINKS)\n\t\tlflags |= LOOKUP_NO_SYMLINKS;",
-               "#ifdef LOOKUP_NO_SYMLINKS\n\tif (resolve & SUSFS_RESOLVE_NO_SYMLINKS)\n\t\tlflags |= LOOKUP_NO_SYMLINKS;\n#endif"),
-              ("\tif (resolve & SUSFS_RESOLVE_BENEATH)\n\t\tlflags |= LOOKUP_BENEATH;",
-               "#ifdef LOOKUP_BENEATH\n\tif (resolve & SUSFS_RESOLVE_BENEATH)\n\t\tlflags |= LOOKUP_BENEATH;\n#endif"),
-              ("\tif (resolve & SUSFS_RESOLVE_IN_ROOT)\n\t\tlflags |= LOOKUP_IN_ROOT;",
-               "#ifdef LOOKUP_IN_ROOT\n\tif (resolve & SUSFS_RESOLVE_IN_ROOT)\n\t\tlflags |= LOOKUP_IN_ROOT;\n#endif"),
-          )
-          for old, new in mappings:
-              if old in oe:
-                  oe = oe.replace(old, new, 1)
-              elif new not in oe:
-                  raise SystemExit("openat2 lookup flag mapping anchor mismatch: " + old)
-
-          resolve_anchor = "\t\tif (how.resolve & ~SUSFS_OR_KNOWN_RESOLVE)\n\t\t\treturn SUSFS_OR_ENTRY_PASS;"
-          resolve_guard = resolve_anchor + (
-              "\n\t\t/* 4.19 cannot enforce these RESOLVE_* constraints in filename_lookup()."
-              "\n\t\t * Never redirect them with weaker semantics. */"
-              "\n\t\tif (how.resolve & SUSFS_OR_UNSUPPORTED_LOOKUP_RESOLVE)"
-              "\n\t\t\treturn SUSFS_OR_ENTRY_PASS;"
-          )
-          if resolve_guard not in oe:
-              if oe.count(resolve_anchor) != 1:
-                  raise SystemExit("openat2 resolve validation anchor mismatch")
-              oe = oe.replace(resolve_anchor, resolve_guard, 1)
-          or_entry.write_text(oe)
-
-          print("Applied Linux 4.19 structural compatibility; mount namespace traversal remains disabled on 4.19.")
-          PY
           python3 -m py_compile Patches/prepare_susfs_lkm_419.py
           python3 Patches/prepare_susfs_lkm_419.py susfs-lkm/kernel
           grep -q 'susfs_compat.h' susfs-lkm/kernel/Makefile
@@ -150,6 +85,7 @@ jobs:
           grep -q '#define proc_ops file_operations' susfs-lkm/kernel/susfs_compat.h
           grep -q '#define kvfree_rcu' susfs-lkm/kernel/susfs_compat.h
           grep -q '#define TWA_RESUME true' susfs-lkm/kernel/susfs_compat.h
+          grep -q 'SUSFS_OR_UNSUPPORTED_LOOKUP_RESOLVE' susfs-lkm/kernel/susfs_or_entry.c
           python3 - <<'PY'
           from pathlib import Path
           root = Path("susfs-lkm/kernel")
@@ -157,12 +93,12 @@ jobs:
           proc_users = [p.name for p in sources if "struct proc_ops" in p.read_text()]
           kvfree_users = [p.name for p in sources if "kvfree_rcu(" in p.read_text()]
           task_work_users = [p.name for p in sources if "TWA_RESUME" in p.read_text()]
-          print("proc_ops compatibility covers:", ", ".join(proc_users) or "none")
-          print("kvfree_rcu compatibility covers:", ", ".join(kvfree_users) or "none")
-          print("TWA_RESUME compatibility covers:", ", ".join(task_work_users) or "none")
-          assert len(proc_users) >= 8, "proc_ops source inventory unexpectedly incomplete"
-          assert {"sus_map.c", "susfs_open_redirect.c"}.issubset(set(kvfree_users)), "kvfree_rcu sites not fully inventoried"
-          assert "susfs_supercall.c" in task_work_users and "sus_map.c" in task_work_users, "task_work sites not fully inventoried"
+          print("proc_ops users:", proc_users)
+          print("kvfree_rcu users:", kvfree_users)
+          print("task_work users:", task_work_users)
+          assert len(proc_users) >= 8
+          assert {"sus_map.c", "susfs_open_redirect.c"}.issubset(set(kvfree_users))
+          assert "susfs_supercall.c" in task_work_users and "sus_map.c" in task_work_users
           PY
 
       - name: Configure exact A13VE kernel and release string
@@ -170,11 +106,10 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- CONFIG_SECTION_MISMATCH_WARN_ONLY=y a13ve_defconfig
+          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
           scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
-          # SUSFS LKM requires kprobes; KSU Next on 4.19 uses syscall-table hooks.
           scripts/config --file out/.config --enable MODULES --enable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
-          make O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
+          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
           grep -q '^CONFIG_MODULES=y$' out/.config
           grep -q '^CONFIG_MODVERSIONS=y$' out/.config
           grep -q '^CONFIG_KPROBES=y$' out/.config
@@ -183,16 +118,14 @@ jobs:
           grep -q '^CONFIG_KSU=y$' out/.config
           grep -q '^CONFIG_KSU_SYSCALL_TABLE_HOOK=y$' out/.config
           grep -q '^CONFIG_ARM64=y$' out/.config
-          test "$(make -s O=out ARCH=arm64 CC=clang-13 LD=ld.lld-13 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
-          echo '--- Relevant kernel configuration ---'
-          grep -E '^(CONFIG_(MODULES|MODVERSIONS|KPROBES|KPROBE_EVENTS|KALLSYMS|KALLSYMS_ALL|KSU|KSU_SYSCALL_TABLE_HOOK|ARM64|LOCALVERSION))' out/.config || true
+          test "$(make -s O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
 
       - name: Build matching kernel and Module.symvers
         working-directory: kernel
         shell: bash
         run: |
           set -euxo pipefail
-          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- CONFIG_SECTION_MISMATCH_WARN_ONLY=y vmlinux modules
+          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- vmlinux modules
           test -s out/Module.symvers
           test -s out/vmlinux
 
@@ -200,48 +133,19 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- CONFIG_SECTION_MISMATCH_WARN_ONLY=y modules
+          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
           test -s susfs-lkm/kernel/susfs_guard_lkm.ko
           file susfs-lkm/kernel/susfs_guard_lkm.ko
           readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
-          echo '--- Actual module vermagic ---'
           vermagic="$(modinfo -F vermagic susfs-lkm/kernel/susfs_guard_lkm.ko)"
-          printf '%s\n' "$vermagic"
+          printf 'Module vermagic: %s\n' "$vermagic"
           case "$vermagic" in
             4.19.325-cip136-st20-legion-mt6768*) ;;
             *) echo "Wrong module vermagic: $vermagic" >&2; exit 1 ;;
           esac
-          echo '--- Remaining undefined symbols (loader-resolved imports only) ---'
           nm -u susfs-lkm/kernel/susfs_guard_lkm.ko | tee susfs-undefined-symbols.txt
-          if grep -E ' (regs_get_kernel_argument|regs_set_return_value|copy_from_user_nofault)
-          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
-
-      - name: Package a KernelSU Next installable module
-        shell: bash
-        run: |
-          set -euxo pipefail
-          mkdir -p package-input/ko
-          curl -fL https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip -o upstream-module.zip
-          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
-          test -s package-input/susfs_insmod
-          chmod 0755 package-input/susfs_insmod
-          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-experimental --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
-
-      - name: Upload experimental ZIP and kernel build metadata
-        uses: actions/upload-artifact@v4
-        with:
-          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
-          path: |
-            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-            kernel/out/.config
-            kernel/out/Module.symvers
-          if-no-files-found: error
-          compression-level: 0 susfs-undefined-symbols.txt; then
-            echo 'Linux 4.19-incompatible imports remain in the module' >&2
+          if grep -E ' (regs_get_kernel_argument|regs_set_return_value|copy_from_user_nofault)$' susfs-undefined-symbols.txt; then
+            echo 'Linux 4.19 compatibility shim failed to replace a newer API' >&2
             exit 1
           fi
           cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
@@ -258,8 +162,6 @@ jobs:
           cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
           python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-experimental --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
           unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
-          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
 
       - name: Upload experimental ZIP and kernel build metadata
         uses: actions/upload-artifact@v4
@@ -269,5 +171,6 @@ jobs:
             SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
             kernel/out/.config
             kernel/out/Module.symvers
+            susfs-undefined-symbols.txt
           if-no-files-found: error
           compression-level: 0
