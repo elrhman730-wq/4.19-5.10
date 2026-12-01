@@ -110,16 +110,16 @@ jobs:
               oe = oe.replace(lookup_comment, lookup_guard + lookup_comment, 1)
 
           mappings = (
-              ("\\tif (resolve & SUSFS_RESOLVE_NO_XDEV)\\n\\t\\tlflags |= LOOKUP_NO_XDEV;",
-               "#ifdef LOOKUP_NO_XDEV\\n\\tif (resolve & SUSFS_RESOLVE_NO_XDEV)\\n\\t\\tlflags |= LOOKUP_NO_XDEV;\\n#endif"),
-              ("\\tif (resolve & SUSFS_RESOLVE_NO_MAGICLINKS)\\n\\t\\tlflags |= LOOKUP_NO_MAGICLINKS;",
-               "#ifdef LOOKUP_NO_MAGICLINKS\\n\\tif (resolve & SUSFS_RESOLVE_NO_MAGICLINKS)\\n\\t\\tlflags |= LOOKUP_NO_MAGICLINKS;\\n#endif"),
-              ("\\tif (resolve & SUSFS_RESOLVE_NO_SYMLINKS)\\n\\t\\tlflags |= LOOKUP_NO_SYMLINKS;",
-               "#ifdef LOOKUP_NO_SYMLINKS\\n\\tif (resolve & SUSFS_RESOLVE_NO_SYMLINKS)\\n\\t\\tlflags |= LOOKUP_NO_SYMLINKS;\\n#endif"),
-              ("\\tif (resolve & SUSFS_RESOLVE_BENEATH)\\n\\t\\tlflags |= LOOKUP_BENEATH;",
-               "#ifdef LOOKUP_BENEATH\\n\\tif (resolve & SUSFS_RESOLVE_BENEATH)\\n\\t\\tlflags |= LOOKUP_BENEATH;\\n#endif"),
-              ("\\tif (resolve & SUSFS_RESOLVE_IN_ROOT)\\n\\t\\tlflags |= LOOKUP_IN_ROOT;",
-               "#ifdef LOOKUP_IN_ROOT\\n\\tif (resolve & SUSFS_RESOLVE_IN_ROOT)\\n\\t\\tlflags |= LOOKUP_IN_ROOT;\\n#endif"),
+              ("\tif (resolve & SUSFS_RESOLVE_NO_XDEV)\n\t\tlflags |= LOOKUP_NO_XDEV;",
+               "#ifdef LOOKUP_NO_XDEV\n\tif (resolve & SUSFS_RESOLVE_NO_XDEV)\n\t\tlflags |= LOOKUP_NO_XDEV;\n#endif"),
+              ("\tif (resolve & SUSFS_RESOLVE_NO_MAGICLINKS)\n\t\tlflags |= LOOKUP_NO_MAGICLINKS;",
+               "#ifdef LOOKUP_NO_MAGICLINKS\n\tif (resolve & SUSFS_RESOLVE_NO_MAGICLINKS)\n\t\tlflags |= LOOKUP_NO_MAGICLINKS;\n#endif"),
+              ("\tif (resolve & SUSFS_RESOLVE_NO_SYMLINKS)\n\t\tlflags |= LOOKUP_NO_SYMLINKS;",
+               "#ifdef LOOKUP_NO_SYMLINKS\n\tif (resolve & SUSFS_RESOLVE_NO_SYMLINKS)\n\t\tlflags |= LOOKUP_NO_SYMLINKS;\n#endif"),
+              ("\tif (resolve & SUSFS_RESOLVE_BENEATH)\n\t\tlflags |= LOOKUP_BENEATH;",
+               "#ifdef LOOKUP_BENEATH\n\tif (resolve & SUSFS_RESOLVE_BENEATH)\n\t\tlflags |= LOOKUP_BENEATH;\n#endif"),
+              ("\tif (resolve & SUSFS_RESOLVE_IN_ROOT)\n\t\tlflags |= LOOKUP_IN_ROOT;",
+               "#ifdef LOOKUP_IN_ROOT\n\tif (resolve & SUSFS_RESOLVE_IN_ROOT)\n\t\tlflags |= LOOKUP_IN_ROOT;\n#endif"),
           )
           for old, new in mappings:
               if old in oe:
@@ -127,12 +127,13 @@ jobs:
               elif new not in oe:
                   raise SystemExit("openat2 lookup flag mapping anchor mismatch: " + old)
 
-          resolve_anchor = "\\t\\tif (how.resolve & ~SUSFS_OR_KNOWN_RESOLVE)\\n\\t\\t\\treturn SUSFS_OR_ENTRY_PASS;"
-          resolve_guard = resolve_anchor + """
-          \\t\\t/* 4.19 cannot enforce these RESOLVE_* constraints in filename_lookup().
-          \\t\\t * Never redirect them with weaker semantics. */
-          \\t\\tif (how.resolve & SUSFS_OR_UNSUPPORTED_LOOKUP_RESOLVE)
-          \\t\\t\\treturn SUSFS_OR_ENTRY_PASS;"""
+          resolve_anchor = "\t\tif (how.resolve & ~SUSFS_OR_KNOWN_RESOLVE)\n\t\t\treturn SUSFS_OR_ENTRY_PASS;"
+          resolve_guard = resolve_anchor + (
+              "\n\t\t/* 4.19 cannot enforce these RESOLVE_* constraints in filename_lookup()."
+              "\n\t\t * Never redirect them with weaker semantics. */"
+              "\n\t\tif (how.resolve & SUSFS_OR_UNSUPPORTED_LOOKUP_RESOLVE)"
+              "\n\t\t\treturn SUSFS_OR_ENTRY_PASS;"
+          )
           if resolve_guard not in oe:
               if oe.count(resolve_anchor) != 1:
                   raise SystemExit("openat2 resolve validation anchor mismatch")
