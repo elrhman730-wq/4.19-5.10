@@ -200,11 +200,50 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y modules
+          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- CONFIG_SECTION_MISMATCH_WARN_ONLY=y modules
           test -s susfs-lkm/kernel/susfs_guard_lkm.ko
           file susfs-lkm/kernel/susfs_guard_lkm.ko
           readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
-          readelf -p .modinfo susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'vermagic=4.19.325-cip136-st20-legion-mt6768'
+          echo '--- Actual module vermagic ---'
+          vermagic="$(modinfo -F vermagic susfs-lkm/kernel/susfs_guard_lkm.ko)"
+          printf '%s\n' "$vermagic"
+          case "$vermagic" in
+            4.19.325-cip136-st20-legion-mt6768*) ;;
+            *) echo "Wrong module vermagic: $vermagic" >&2; exit 1 ;;
+          esac
+          echo '--- Remaining undefined symbols (loader-resolved imports only) ---'
+          nm -u susfs-lkm/kernel/susfs_guard_lkm.ko | tee susfs-undefined-symbols.txt
+          if grep -E ' (regs_get_kernel_argument|regs_set_return_value|copy_from_user_nofault)
+          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
+
+      - name: Package a KernelSU Next installable module
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p package-input/ko
+          curl -fL https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip -o upstream-module.zip
+          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
+          test -s package-input/susfs_insmod
+          chmod 0755 package-input/susfs_insmod
+          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
+          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-experimental --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmi_override
+          unzip -p SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip kmis
+
+      - name: Upload experimental ZIP and kernel build metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
+          path: |
+            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+            kernel/out/.config
+            kernel/out/Module.symvers
+          if-no-files-found: error
+          compression-level: 0 susfs-undefined-symbols.txt; then
+            echo 'Linux 4.19-incompatible imports remain in the module' >&2
+            exit 1
+          fi
           cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
 
       - name: Package a KernelSU Next installable module
