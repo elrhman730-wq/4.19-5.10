@@ -170,7 +170,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y a13ve_defconfig
+          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- CONFIG_SECTION_MISMATCH_WARN_ONLY=y a13ve_defconfig
           scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
           # SUSFS LKM requires kprobes; KSU Next on 4.19 uses syscall-table hooks.
           scripts/config --file out/.config --enable MODULES --enable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
@@ -192,7 +192,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y vmlinux modules
+          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- CONFIG_SECTION_MISMATCH_WARN_ONLY=y vmlinux modules
           test -s out/Module.symvers
           test -s out/vmlinux
 
