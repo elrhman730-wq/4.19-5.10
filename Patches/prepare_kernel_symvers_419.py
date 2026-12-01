@@ -158,6 +158,20 @@ replace_once(
     "MediaTek WLAN power-save debug-only mode names",
 )
 
+# Raw TX status words are referenced only by DBGLOG calls in this block.
+# Some vendor configurations compile those calls out, leaving this local
+# pointer unused. Preserve the diagnostic reads whenever logging is enabled.
+replace_once(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic_tx.c",
+    "uint32_t *pu4RawTxs =\n\t\t\t\t(uint32_t *)&prTxDone->aucRawTxS[0];",
+    "uint32_t *pu4RawTxs __maybe_unused =\n\t\t\t\t(uint32_t *)&prTxDone->aucRawTxS[0];",
+    "MediaTek WLAN debug-only raw TX status pointer",
+)
+
+nic_tx = (ROOT / "drivers/misc/mediatek/connectivity/wlan/core/gen4m/nic/nic_tx.c").read_text()
+if "uint32_t *pu4RawTxs __maybe_unused =" not in nic_tx:
+    raise SystemExit("WLAN raw TX status debug pointer annotation validation failed")
+
 # Validate the debug-only table annotation without disabling diagnostics.
 wlan_oid = (ROOT / "drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_oid.c").read_text()
 if "const uint8_t *apucPsMode[Param_PowerModeMax] __maybe_unused = {" not in wlan_oid:
