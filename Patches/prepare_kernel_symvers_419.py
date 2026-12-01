@@ -233,3 +233,41 @@ for expected in (
 ):
     if expected not in gl_kal:
         raise SystemExit(f"WLAN gl_kal debug-only variable validation failed: {expected}")
+
+
+# In this WLAN private-command handler the IPv4/IPv6 and UDP/TCP labels are
+# referenced only by DBGLOG. Vendor configs that compile DBGLOG out leave
+# both lookup tables unused; annotate only these diagnostic strings.
+replace_once(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_wext_priv.c",
+    '\\tint8_t *aucIp[2] = {"IPv4", "IPv6"};',
+    '\\tint8_t *aucIp[2] __maybe_unused = {"IPv4", "IPv6"};',
+    "WLAN get_wow_port debug-only IP labels",
+)
+replace_once(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_wext_priv.c",
+    '\\tint8_t *aucProto[2] = {"UDP", "TCP"};',
+    '\\tint8_t *aucProto[2] __maybe_unused = {"UDP", "TCP"};',
+    "WLAN get_wow_port debug-only protocol labels",
+)
+
+# This camera OTP helper takes no arguments. Spell that explicitly so Clang's
+# -Wstrict-prototypes accepts the definition without changing its ABI.
+replace_once(
+    "drivers/misc/mediatek/imgsensor/src/common/v1/s5k4hayx_mipi_raw/s5k4hayxmipiraw_Sensor.c",
+    "void s5k4hayx_otp_off_setting()",
+    "void s5k4hayx_otp_off_setting(void)",
+    "S5K4HAYX OTP helper strict prototype",
+)
+
+# Validate the exact WLAN diagnostics and camera prototype fixes.
+gl_wext = (ROOT / "drivers/misc/mediatek/connectivity/wlan/core/gen4m/os/linux/gl_wext_priv.c").read_text()
+for expected in (
+    'int8_t *aucIp[2] __maybe_unused = {"IPv4", "IPv6"};',
+    'int8_t *aucProto[2] __maybe_unused = {"UDP", "TCP"};',
+):
+    if expected not in gl_wext:
+        raise SystemExit(f"WLAN get_wow_port debug-label validation failed: {expected}")
+camera = (ROOT / "drivers/misc/mediatek/imgsensor/src/common/v1/s5k4hayx_mipi_raw/s5k4hayxmipiraw_Sensor.c").read_text()
+if "void s5k4hayx_otp_off_setting()" in camera or "void s5k4hayx_otp_off_setting(void)" not in camera:
+    raise SystemExit("S5K4HAYX OTP strict-prototype validation failed")
