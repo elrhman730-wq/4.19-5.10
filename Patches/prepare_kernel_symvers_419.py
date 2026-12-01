@@ -126,3 +126,32 @@ if dpmaif.count("(unsigned long long)(unsigned long)data_64ptr") != 1:
     raise SystemExit("DPMAIF 64-bit main pointer conversion validation failed")
 if dpmaif.count("(unsigned long long)(unsigned long)data_8ptr") != 1:
     raise SystemExit("DPMAIF 64-bit tail pointer conversion validation failed")
+
+
+# With MediaTek connection-adapter logging disabled, its debug-level variable
+# is intentionally unused. Keep the source behavior intact while making that
+# intent explicit to Clang (rather than disabling -Werror globally).
+replace_once(
+    "drivers/misc/mediatek/connectivity/common/wmt_build_in_adapter.c",
+    "static unsigned int gConnAdpDbgLvl = CONNADP_LOG_INFO;",
+    "static unsigned int gConnAdpDbgLvl __maybe_unused = CONNADP_LOG_INFO;",
+    "MediaTek connection adapter disabled-log debug level",
+)
+
+# chip_id is copied from chip_info but never read in wlanSetChipEcoInfo().
+# Remove only the dead local; the actual chip-info pointer and all register
+# reads / version reporting remain unchanged.
+replace_once(
+    "drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_lib.c",
+    "\tuint32_t chip_id = prChipInfo->chip_id;\n",
+    "",
+    "MediaTek WLAN unused chip_id local",
+)
+
+# Validate these exact warning sources are fixed without weakening diagnostics.
+adapter = (ROOT / "drivers/misc/mediatek/connectivity/common/wmt_build_in_adapter.c").read_text()
+wlan = (ROOT / "drivers/misc/mediatek/connectivity/wlan/core/gen4m/common/wlan_lib.c").read_text()
+if "static unsigned int gConnAdpDbgLvl __maybe_unused = CONNADP_LOG_INFO;" not in adapter:
+    raise SystemExit("connection adapter unused-variable annotation validation failed")
+if "uint32_t chip_id = prChipInfo->chip_id;" in wlan:
+    raise SystemExit("unused WLAN chip_id local remains")
