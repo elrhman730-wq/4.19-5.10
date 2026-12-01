@@ -120,7 +120,32 @@ jobs:
           make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
           scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
           scripts/config --file out/.config --enable MODULES --enable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
+
+          # SUSFS LKM needs kernel core headers and exported-symbol CRCs only.
+          # Exclude unrelated A13 camera, WLAN and Bluetooth device drivers.
+          scripts/config --file out/.config \
+            --disable MTK_IMGSENSOR \
+            --disable IMGSENSOR_CUSTOM_CAMERA \
+            --disable CAMERA_AAV_V13VE \
+            --disable MTK_CAMERA_ISP \
+            --disable MTK_CAMERA_ISP_RSC_SUPPORT \
+            --disable MTK_CAMERA_ISP_WPE_SUPPORT \
+            --disable MTK_CAMERA_ISP_DPE_SUPPORT \
+            --disable MTK_CAMERA_ISP_FD_SUPPORT \
+            --disable MEDIA_CAMERA_SUPPORT \
+            --disable WLAN \
+            --disable MTK_COMBO_WIFI \
+            --disable MTK_WIFI_MCC_SUPPORT \
+            --disable MTK_DHCPV6C_WIFI \
+            --disable MTK_COMBO_BT \
+            --disable MTK_BTIF
           make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
+          for symbol in MTK_IMGSENSOR IMGSENSOR_CUSTOM_CAMERA MTK_CAMERA_ISP WLAN MTK_COMBO_WIFI MTK_COMBO_BT MTK_BTIF; do
+            if grep -q "^CONFIG_${symbol}=y" out/.config || grep -q "^CONFIG_${symbol}=m" out/.config; then
+              echo "Unrelated device driver unexpectedly enabled: ${symbol}" >&2
+              exit 1
+            fi
+          done
           grep -q '^CONFIG_MODULES=y$' out/.config
           grep -q '^CONFIG_MODVERSIONS=y$' out/.config
           grep -q '^CONFIG_KPROBES=y$' out/.config
@@ -131,7 +156,7 @@ jobs:
           grep -q '^CONFIG_ARM64=y$' out/.config
           test "$(make -s O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
 
-      - name: Build matching kernel and Module.symvers
+      - name: Build minimal kernel core and Module.symvers (SUSFS dependencies only)
         working-directory: kernel
         shell: bash
         run: |
@@ -187,3 +212,5 @@ jobs:
           compression-level: 0
 
 # Re-run after gl_wext_priv debug-label and S5K4HAYX prototype fixes.
+
+# SUSFS-only symbol preparation excludes camera, WLAN and Bluetooth builds.
