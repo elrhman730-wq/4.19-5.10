@@ -81,4 +81,21 @@ for path in ("fs/ext4/symlink.c", "fs/f2fs/namei.c"):
     if "fscrypt_symlink_getattr(" in (ROOT / path).read_text():
         raise SystemExit(f"unresolved fscrypt_symlink_getattr call remains in {path}")
 
+# MediaTek mrdump locally redefines array_size(x), conflicting with the
+# two-argument overflow.h helper under Clang -Werror. Use the kernel's
+# established ARRAY_SIZE() helper for the three fixed arrays instead.
+replace_once(
+    "drivers/misc/mediatek/aee/mrdump/mboot_params.c",
+    "#define array_size(x) (sizeof(x) / sizeof((x)[0]))",
+    "/* Use ARRAY_SIZE from linux/kernel.h; do not shadow overflow.h. */",
+    "MediaTek mrdump array_size macro collision",
+)
+for array_name in ("aee_rr_last_xxx", "aee_rr_show", "aee_rr_show_cpu"):
+    replace_once(
+        "drivers/misc/mediatek/aee/mrdump/mboot_params.c",
+        f"array_size({array_name})",
+        f"ARRAY_SIZE({array_name})",
+        f"MediaTek mrdump ARRAY_SIZE({array_name})",
+    )
+
 print("Applied verified 4.19.325 build-only source fixes; no exported ABI was changed.")
