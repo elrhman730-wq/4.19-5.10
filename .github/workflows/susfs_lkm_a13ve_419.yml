@@ -168,10 +168,40 @@ jobs:
           fi
           grep -q '^CONFIG_MODULES=y$' out/.config
           grep -q '^CONFIG_MODVERSIONS=y$' out/.config
+          grep -q '^CONFIG_KPROBES=y$' out/.config
+          grep -q '^CONFIG_KPROBE_EVENTS=y$' out/.config
           grep -q '^CONFIG_KALLSYMS=y$' out/.config
-          echo "Minimal core build completed; driver Makefile contains only KernelSU."
-          echo "Built-in driver archive members:"
-          llvm-ar t out/drivers/built-in.a
+          grep -q '^CONFIG_KSU=y$' out/.config
+          grep -q '^CONFIG_KSU_SYSCALL_TABLE_HOOK=y$' out/.config
+          grep -q '^CONFIG_ARM64=y$' out/.config
+          test "$(make -s O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
+
+      - name: Build minimal kernel core and Module.symvers (SUSFS dependencies only)
+        working-directory: kernel
+        shell: bash
+        run: |
+          set -euxo pipefail
+
+          # Keep only KernelSU in the driver build graph. SUSFS LKM requires
+          # core kernel exports/CRCs, not the phone's camera, display, USB,
+          # Wi-Fi, Bluetooth, charger, or other device-driver objects.
+          test -L drivers/kernelsu
+          test -s drivers/kernelsu/Makefile
+          cp drivers/Makefile drivers/Makefile.a13ve-full
+          printf '%s\n' '# Minimal driver set for SUSFS LKM symbol/CRC preparation.' 'obj-y += kernelsu/' > drivers/Makefile
+          test "$(grep -Ec '^[[:space:]]*obj-[ym][[:space:]]*\\+=' drivers/Makefile)" -eq 1
+          grep -qx 'obj-y += kernelsu/' drivers/Makefile
+          ! grep -Eq 'obj-.*(misc|media|leds|usb|net|bluetooth|wlan|video|sound|input|power|gpu|thermal)/' drivers/Makefile
+
+          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-Wno-error=unused-variable vmlinux modules
+          test -s out/Module.symvers
+          test -s out/vmlinux
+          test -s out/include/generated/autoconf.h
+          test -s out/include/config/auto.conf
+          grep -q '^CONFIG_MODVERSIONS=y$' out/.config
+          grep -q '^CONFIG_KALLSYMS=y$' out/.config
+          echo 'Minimal core build completed with KernelSU as the only driver subtree.'
+          test -s out/drivers/built-in.a
 
       - name: Compile SUSFS LKM for the exact 4.19.325 kernel
         shell: bash
