@@ -121,54 +121,22 @@ jobs:
           scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
           scripts/config --file out/.config --enable MODULES --enable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
 
-          # SUSFS LKM needs kernel core headers and exported-symbol CRCs only.
-          # Exclude unrelated A13 camera, WLAN and Bluetooth device drivers.
-          scripts/config --file out/.config \
-            --disable MTK_IMGSENSOR \
-            --disable IMGSENSOR_CUSTOM_CAMERA \
-            --disable CAMERA_AAV_V13VE \
-            --disable MTK_CAMERA_ISP \
-            --disable MTK_CAMERA_ISP_RSC_SUPPORT \
-            --disable MTK_CAMERA_ISP_WPE_SUPPORT \
-            --disable MTK_CAMERA_ISP_DPE_SUPPORT \
-            --disable MTK_CAMERA_ISP_FD_SUPPORT \
-            --disable MEDIA_CAMERA_SUPPORT \
-            --disable MTK_COMBO \
-            --disable MTK_COMBO_WIFI \
-            --disable MTK_COMBO_BT \
-            --disable MTK_COMBO_GPS \
-            --disable MTK_BTIF \
-            --disable WLAN \
-            --disable MTK_LENS \
-            --disable MTK_V4L2_LENS \
-            --disable MTK_CAM_CAL \
-            --disable MTK_WIFI_MCC_SUPPORT \
-            --disable MTK_DHCPV6C_WIFI \
-            --disable DRV_BUILD_IN \\
-            --disable LEDS_SM5714 \\
-            --disable MTK_FLASHLIGHT \\
-            --disable RT_FLASHLIGHT
+          # Only disable unrelated device stacks; keep all core kernel dependencies.
+          scripts/config --file out/.config --disable MTK_IMGSENSOR --disable IMGSENSOR_CUSTOM_CAMERA --disable CAMERA_AAV_V13VE
+          scripts/config --file out/.config --disable MTK_CAMERA_ISP_RSC_SUPPORT --disable MTK_CAMERA_ISP_WPE_SUPPORT --disable MTK_CAMERA_ISP_DPE_SUPPORT --disable MTK_CAMERA_ISP_FD_SUPPORT --disable MEDIA_CAMERA_SUPPORT
+          scripts/config --file out/.config --disable MTK_COMBO --disable MTK_COMBO_WIFI --disable MTK_COMBO_BT --disable MTK_COMBO_GPS --disable MTK_BTIF --disable WLAN
+          scripts/config --file out/.config --disable MTK_LENS --disable MTK_V4L2_LENS --disable MTK_CAM_CAL --disable MTK_WIFI_MCC_SUPPORT --disable MTK_DHCPV6C_WIFI --disable DRV_BUILD_IN
+          scripts/config --file out/.config --disable LEDS_SM5714 --disable MTK_FLASHLIGHT --disable RT_FLASHLIGHT
           make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-          # MTK_CAMERA_ISP is selected unconditionally by the A13VE/MT6768
-          # machine Kconfig, so --disable cannot override it. Do not treat that
-          # forced bool as a configuration failure; verify the independently
-          # selectable camera, WLAN and Bluetooth stacks remain disabled.
-          # DRV_BUILD_IN is an independent connectivity bundle switch; keep
-          # it disabled as an additional guard even though MTK_COMBO is off.
-          # MTK_COMBO is the parent Kconfig for the entire MediaTek connectivity
-          # directory. Disabling only MTK_COMBO_WIFI/BT is insufficient: the
-          # parent still adds wlan/core/gen4m, GPS and FM as unconditional obj-y.
-          # WLAN in the generic net stack and camera lens/calibration are also
-          # irrelevant to an out-of-tree SUSFS LKM symbol build.
-          for symbol in MTK_COMBO MTK_COMBO_WIFI MTK_COMBO_BT MTK_COMBO_GPS MTK_BTIF WLAN MTK_LENS MTK_V4L2_LENS MTK_CAM_CAL MTK_IMGSENSOR IMGSENSOR_CUSTOM_CAMERA DRV_BUILD_IN; do
+          # Validate only the independently selectable hardware stacks. The
+          # A13 machine Kconfig may force MTK_CAMERA_ISP, but its sensor stacks
+          # and the SM5714 flash driver must remain disabled for this build.
+          for symbol in MTK_COMBO MTK_COMBO_WIFI MTK_COMBO_BT MTK_COMBO_GPS MTK_BTIF WLAN MTK_LENS MTK_V4L2_LENS MTK_CAM_CAL MTK_IMGSENSOR IMGSENSOR_CUSTOM_CAMERA DRV_BUILD_IN LEDS_SM5714 MTK_FLASHLIGHT RT_FLASHLIGHT; do
             if grep -q "^CONFIG_${symbol}=y" out/.config || grep -q "^CONFIG_${symbol}=m" out/.config; then
               echo "Unrelated device driver unexpectedly enabled: ${symbol}" >&2
               exit 1
             fi
           done
-          if grep -q '^CONFIG_MTK_CAMERA_ISP=y$' out/.config; then
-            echo "Note: MTK_CAMERA_ISP is forced by the A13VE machine Kconfig; sensor/camera stacks remain disabled."
-          fi
           grep -q '^CONFIG_MODULES=y$' out/.config
           grep -q '^CONFIG_MODVERSIONS=y$' out/.config
           grep -q '^CONFIG_KPROBES=y$' out/.config
@@ -184,24 +152,27 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          # Keep the upstream kernel's core driver graph intact: vmlinux
-          # needs drivers/base, char/random, irqchip and OF implementations.
-          # Remove only this vendor tree's forcibly-added A13 hardware objects;
-          # normal Kconfig-selected core drivers and KernelSU remain available.
+          # Preserve upstream core directories needed to link vmlinux (base,
+          # char/random, irqchip, OF, etc.). Remove only the vendor's forced
+          # A13 device-object entries; Kconfig-selected core objects stay intact.
           test -L drivers/kernelsu
           test -s drivers/kernelsu/Makefile
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
           sed -i '/# ADDED BY LEGO AUTOMATICALLY: DO NOT SUBMIT/d' drivers/Makefile
           ! grep -q 'ADDED BY LEGO AUTOMATICALLY' drivers/Makefile
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
-          test "$(grep -c '^obj-y.*base/ block/ misc/ mfd/ nfc/' drivers/Makefile)" -eq 1
-          grep -q '^CONFIG_LEDS_SM5714 is not set          test -s out/Module.symvers
+          grep -Eq '^obj-y[[:space:]]+.*base/ block/ misc/ mfd/ nfc/' drivers/Makefile
+          grep -q '^CONFIG_LEDS_SM5714 is not set$' out/.config
+          grep -q '^CONFIG_MTK_COMBO is not set$' out/.config
+          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-Wno-error=unused-variable vmlinux modules 2>&1 | tee minimal-kernel-build.log
+          ! grep -E 'drivers/(misc/mediatek/connectivity|media/platform/mediatek|leds/leds-sm5714-fled)\\.o' minimal-kernel-build.log
+          test -s out/Module.symvers
           test -s out/vmlinux
           test -s out/include/generated/autoconf.h
           test -s out/include/config/auto.conf
           test -s out/drivers/built-in.a
-          grep -q '^CONFIG_MODVERSIONS=y' out/.config
-          grep -q '^CONFIG_KALLSYMS=y' out/.config
+          grep -q '^CONFIG_MODVERSIONS=y$' out/.config
+          grep -q '^CONFIG_KALLSYMS=y$' out/.config
           echo 'Minimal kernel core + KernelSU build completed.'
 
       - name: Compile SUSFS LKM for the exact 4.19.325 kernel
