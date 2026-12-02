@@ -181,9 +181,133 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
+
+          # A normal vmlinux build descends into every enabled device-driver
+          # directory. That is unnecessary for an out-of-tree SUSFS LKM and
+          # previously compiled 2,000+ unrelated driver objects (including
+          # SM5714 flash, camera, display, USB and MediaTek connectivity).
+          # Build the kernel core plus the in-tree KernelSU provider only.
+          # This is a build-worktree-only Makefile override; the pinned source
+          # repository and the user's installed kernel are never modified.
+          test -L drivers/kernelsu
+          test -s drivers/kernelsu/Makefile
+          cp drivers/Makefile drivers/Makefile.a13ve-full
+          cat > drivers/Makefile <<'EOF'
+          # Minimal driver set for SUSFS LKM symbol/CRC preparation.
+          obj-y += kernelsu/
+          EOF
+
+          # Fail if unrelated driver directories are reintroduced into the
+          # minimal build graph.
+          test "$(grep -Ec '^[[:space:]]*obj-[ym][[:space:]]*\+=' drivers/Makefile)" -eq 1
+          grep -qx 'obj-y += kernelsu/' drivers/Makefile
+          ! grep -Eq 'obj-.*(misc|media|leds|usb|net|bluetooth|wlan|video|sound|input|power|gpu|thermal)/' drivers/Makefile
+
           make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-Wno-error=unused-variable vmlinux modules
+
           test -s out/Module.symvers
           test -s out/vmlinux
+          test -s out/include/generated/autoconf.h
+          test -s out/include/config/auto.conf
+          grep -q '^CONFIG_MODVERSIONS=y
+      - name: Compile SUSFS LKM for the exact 4.19.325 kernel
+        shell: bash
+        run: |
+          set -euxo pipefail
+          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
+          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
+          file susfs-lkm/kernel/susfs_guard_lkm.ko
+          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
+          vermagic="$(modinfo -F vermagic susfs-lkm/kernel/susfs_guard_lkm.ko)"
+          printf 'Module vermagic: %s\n' "$vermagic"
+          case "$vermagic" in
+            4.19.325-cip136-st20-legion-mt6768*) ;;
+            *) echo "Wrong module vermagic: $vermagic" >&2; exit 1 ;;
+          esac
+          nm -u susfs-lkm/kernel/susfs_guard_lkm.ko | tee susfs-undefined-symbols.txt
+          if grep -E ' (regs_get_kernel_argument|regs_set_return_value|copy_from_user_nofault)$' susfs-undefined-symbols.txt; then
+            echo 'Linux 4.19 compatibility shim failed to replace a newer API' >&2
+            exit 1
+          fi
+          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
+
+      - name: Package a KernelSU Next installable module
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p package-input/ko
+          curl -fL https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip -o upstream-module.zip
+          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
+          test -s package-input/susfs_insmod
+          chmod 0755 package-input/susfs_insmod
+          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
+          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-experimental --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+
+      - name: Upload experimental ZIP and kernel build metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
+          path: |
+            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+            kernel/out/.config
+            kernel/out/Module.symvers
+            susfs-undefined-symbols.txt
+          if-no-files-found: error
+          compression-level: 0
+
+ out/.config
+          grep -q '^CONFIG_KALLSYMS=y
+      - name: Compile SUSFS LKM for the exact 4.19.325 kernel
+        shell: bash
+        run: |
+          set -euxo pipefail
+          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
+          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
+          file susfs-lkm/kernel/susfs_guard_lkm.ko
+          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
+          vermagic="$(modinfo -F vermagic susfs-lkm/kernel/susfs_guard_lkm.ko)"
+          printf 'Module vermagic: %s\n' "$vermagic"
+          case "$vermagic" in
+            4.19.325-cip136-st20-legion-mt6768*) ;;
+            *) echo "Wrong module vermagic: $vermagic" >&2; exit 1 ;;
+          esac
+          nm -u susfs-lkm/kernel/susfs_guard_lkm.ko | tee susfs-undefined-symbols.txt
+          if grep -E ' (regs_get_kernel_argument|regs_set_return_value|copy_from_user_nofault)$' susfs-undefined-symbols.txt; then
+            echo 'Linux 4.19 compatibility shim failed to replace a newer API' >&2
+            exit 1
+          fi
+          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
+
+      - name: Package a KernelSU Next installable module
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p package-input/ko
+          curl -fL https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip -o upstream-module.zip
+          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
+          test -s package-input/susfs_insmod
+          chmod 0755 package-input/susfs_insmod
+          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
+          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-experimental --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+
+      - name: Upload experimental ZIP and kernel build metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: SUSFS-LKM-v1.0.2-A13VE-4.19-experimental
+          path: |
+            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+            kernel/out/.config
+            kernel/out/Module.symvers
+            susfs-undefined-symbols.txt
+          if-no-files-found: error
+          compression-level: 0
+
+ out/.config
+          echo "Minimal core build completed; driver Makefile contains only KernelSU."
+          echo "Built-in driver archive members:"
+          llvm-ar t out/drivers/built-in.a
 
       - name: Compile SUSFS LKM for the exact 4.19.325 kernel
         shell: bash
