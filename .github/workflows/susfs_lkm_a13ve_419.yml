@@ -81,6 +81,33 @@ jobs:
           set -euxo pipefail
           python3 -m py_compile Patches/prepare_kernel_symvers_419.py
           python3 Patches/prepare_kernel_symvers_419.py
+
+          # Narrow compiler-compatibility fixes for legacy vendor sources.
+          # These do not alter runtime behavior or the installed device kernel.
+          python3 - <<'PY'
+          from pathlib import Path
+
+          fixes = {
+              Path("kernel/drivers/misc/mediatek/connectivity/wlan/core/gen4m/mgmt/rlm_domain.c"): (
+                  "(uint16_t)NULL",
+                  "0",
+              ),
+              Path("kernel/drivers/misc/mediatek/imgsensor/src/mt6768/common/v1/s5k4hayx_mipi_raw/s5k4hayxmipiraw_Sensor.c"): (
+                  "void s5k4hayx_otp_off_setting()",
+                  "void s5k4hayx_otp_off_setting(void)",
+              ),
+          }
+
+          for path, (before, after) in fixes.items():
+              if not path.is_file():
+                  raise SystemExit(f"Expected vendor source file missing: {path}")
+              source = path.read_text()
+              count = source.count(before)
+              if count != 1:
+                  raise SystemExit(f"Expected exactly one occurrence of {before!r} in {path}, found {count}")
+              path.write_text(source.replace(before, after, 1))
+              print(f"Applied targeted compatibility fix: {path}")
+          PY
           git -C kernel diff --check
           git -C kernel diff -- include/linux/rmap.h mm/rmap.c include/linux/pid.h fs/ext4/symlink.c fs/f2fs/namei.c
 
