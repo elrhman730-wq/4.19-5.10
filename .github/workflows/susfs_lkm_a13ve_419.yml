@@ -190,7 +190,18 @@ jobs:
           ! grep -q 'ADDED BY LEGO AUTOMATICALLY' drivers/Makefile
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
           grep -Eq '^obj-y[[:space:]]+.*base/ block/ misc/ mfd/ nfc/' drivers/Makefile
-          grep -q '^# CONFIG_LEDS_SM5714 is not set
+          grep -Fq '# CONFIG_LEDS_SM5714 is not set' out/.config
+          grep -Fq '# CONFIG_MTK_COMBO is not set' out/.config
+          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-Wno-error=unused-variable vmlinux modules 2>&1 | tee minimal-kernel-build.log
+          ! grep -E 'drivers/(misc/mediatek/connectivity|media/platform/mediatek|leds/leds-sm5714-fled)\.o' minimal-kernel-build.log
+          test -s out/Module.symvers
+          test -s out/vmlinux
+          test -s out/include/generated/autoconf.h
+          test -s out/include/config/auto.conf
+          grep -q '^CONFIG_MODVERSIONS=y$' out/.config
+          grep -q '^CONFIG_KALLSYMS=y$' out/.config
+          echo 'Minimal kernel core + KernelSU build completed.'
+
       - name: Compile SUSFS LKM for the exact 4.19.325 kernel
         shell: bash
         run: |
