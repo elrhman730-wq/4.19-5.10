@@ -125,7 +125,7 @@ jobs:
           # display, audio, charging, WLAN, Bluetooth, GPS or other device drivers.
           # SUSFS is built against the real device kernel configuration and full tree.
           make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-          grep -q '^CONFIG_MODULES=y          grep -q '^CONFIG_MODVERSIONS=y$' out/.config
+          grep -q '^CONFIG_MODULES=y$' out/.config
           grep -q '^CONFIG_KPROBES=y$' out/.config
           grep -q '^CONFIG_KPROBE_EVENTS=y$' out/.config
           grep -q '^CONFIG_KALLSYMS=y$' out/.config
