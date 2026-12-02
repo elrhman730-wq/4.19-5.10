@@ -138,13 +138,17 @@ jobs:
             --disable MTK_WIFI_MCC_SUPPORT \
             --disable MTK_DHCPV6C_WIFI \
             --disable MTK_COMBO_BT \
-            --disable MTK_BTIF
+            --disable MTK_BTIF \
+            --disable DRV_BUILD_IN
           make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
           # MTK_CAMERA_ISP is selected unconditionally by the A13VE/MT6768
           # machine Kconfig, so --disable cannot override it. Do not treat that
           # forced bool as a configuration failure; verify the independently
           # selectable camera, WLAN and Bluetooth stacks remain disabled.
-          for symbol in MTK_IMGSENSOR IMGSENSOR_CUSTOM_CAMERA WLAN MTK_COMBO_WIFI MTK_COMBO_BT MTK_BTIF; do
+          # DRV_BUILD_IN selects MTK_COMBO_WIFI/BT/GPS/FM unconditionally;
+          # disable that umbrella option so unrelated connectivity objects
+          # are not pulled into this SUSFS-only symbol build.
+          for symbol in MTK_IMGSENSOR IMGSENSOR_CUSTOM_CAMERA WLAN MTK_COMBO_WIFI MTK_COMBO_BT MTK_BTIF DRV_BUILD_IN; do
             if grep -q "^CONFIG_${symbol}=y" out/.config || grep -q "^CONFIG_${symbol}=m" out/.config; then
               echo "Unrelated device driver unexpectedly enabled: ${symbol}" >&2
               exit 1
