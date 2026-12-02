@@ -146,7 +146,7 @@ jobs:
           set -euxo pipefail
           make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
           scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
-          scripts/config --file out/.config --enable MODULES --enable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
+          scripts/config --file out/.config --enable MODULES --disable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
 
           # Keep the complete A13VE defconfig intact. Do not prune camera,
           # display, audio, charging, WLAN, Bluetooth, GPS or other device drivers.
@@ -161,7 +161,7 @@ jobs:
           grep -q '^CONFIG_ARM64=y$' out/.config
           test "$(make -s O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
 
-      - name: Build complete A13VE kernel tree and Module.symvers
+      - name: Prepare only the kernel build interfaces required by SUSFS LKM
         working-directory: kernel
         shell: bash
         run: |
@@ -171,18 +171,23 @@ jobs:
           sed -i '/# ADDED BY LEGO AUTOMATICALLY: DO NOT SUBMIT/d' drivers/Makefile
           ! grep -q 'ADDED BY LEGO AUTOMATICALLY' drivers/Makefile
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
-          # Build the complete device kernel targets using the untouched A13VE
-          # defconfig, including the device DTBs and all enabled driver modules.
-          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-Wno-error=unused-variable Image.gz dtbs modules 2>&1 | tee full-kernel-build.log
-          test -s out/Module.symvers
-          test -s out/vmlinux
-          test -s out/arch/arm64/boot/Image.gz
+
+          # This job builds an external SUSFS module, never a flashable kernel.
+          # MODVERSIONS is disabled because the supplied production kernel does
+          # not provide its Module.symvers; modules_prepare is sufficient for
+          # generated headers, scripts/mod and the external-module build.
+          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- prepare modules_prepare 2>&1 | tee susfs-kernel-prepare.log
+          test -s out/include/generated/autoconf.h
+          test -s out/include/config/auto.conf
+          test -s out/include/generated/utsrelease.h
+          grep -q '^#define CONFIG_MODVERSIONS 1' out/include/generated/autoconf.h && { echo 'MODVERSIONS must be disabled for this module-only build' >&2; exit 1; } || true
+          test "$(make -s O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
 
       - name: Compile SUSFS LKM for the exact 4.19.325 kernel
         shell: bash
         run: |
           set -euxo pipefail
-          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules
+          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KBUILD_MODPOST_WARN=1 modules
           test -s susfs-lkm/kernel/susfs_guard_lkm.ko
           file susfs-lkm/kernel/susfs_guard_lkm.ko
           readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
