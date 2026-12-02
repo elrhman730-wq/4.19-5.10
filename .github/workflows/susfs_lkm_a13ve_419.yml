@@ -92,7 +92,7 @@ jobs:
                   "(uint16_t)NULL",
                   "0",
               ),
-              Path("kernel/drivers/misc/mediatek/imgsensor/src/mt6768/common/v1/s5k4hayx_mipi_raw/s5k4hayxmipiraw_Sensor.c"): (
+              Path("kernel/drivers/misc/mediatek/imgsensor/src/common/v1/s5k4hayx_mipi_raw/s5k4hayxmipiraw_Sensor.c"): (
                   "void s5k4hayx_otp_off_setting()",
                   "void s5k4hayx_otp_off_setting(void)",
               ),
