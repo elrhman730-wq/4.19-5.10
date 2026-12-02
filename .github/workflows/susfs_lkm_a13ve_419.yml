@@ -187,7 +187,7 @@ jobs:
           test -L drivers/kernelsu
           test -s drivers/kernelsu/Makefile
           cp drivers/Makefile drivers/Makefile.a13ve-full
-          printf '%s\\n' '# Minimal SUSFS symbol preparation driver set.' 'obj-y += kernelsu/' > drivers/Makefile
+          printf '%s\n' '# Minimal SUSFS symbol preparation driver set.' 'obj-y += kernelsu/' > drivers/Makefile
           grep -Fxq 'obj-y += kernelsu/' drivers/Makefile
           test "$(wc -l < drivers/Makefile)" -eq 2
           make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-Wno-error=unused-variable vmlinux modules
