@@ -133,22 +133,31 @@ jobs:
             --disable MTK_CAMERA_ISP_DPE_SUPPORT \
             --disable MTK_CAMERA_ISP_FD_SUPPORT \
             --disable MEDIA_CAMERA_SUPPORT \
-            --disable WLAN \
+            --disable MTK_COMBO \
             --disable MTK_COMBO_WIFI \
+            --disable MTK_COMBO_BT \
+            --disable MTK_COMBO_GPS \
+            --disable MTK_BTIF \
+            --disable WLAN \
+            --disable MTK_LENS \
+            --disable MTK_V4L2_LENS \
+            --disable MTK_CAM_CAL \
             --disable MTK_WIFI_MCC_SUPPORT \
             --disable MTK_DHCPV6C_WIFI \
-            --disable MTK_COMBO_BT \
-            --disable MTK_BTIF \
             --disable DRV_BUILD_IN
           make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
           # MTK_CAMERA_ISP is selected unconditionally by the A13VE/MT6768
           # machine Kconfig, so --disable cannot override it. Do not treat that
           # forced bool as a configuration failure; verify the independently
           # selectable camera, WLAN and Bluetooth stacks remain disabled.
-          # DRV_BUILD_IN selects MTK_COMBO_WIFI/BT/GPS/FM unconditionally;
-          # disable that umbrella option so unrelated connectivity objects
-          # are not pulled into this SUSFS-only symbol build.
-          for symbol in MTK_IMGSENSOR IMGSENSOR_CUSTOM_CAMERA WLAN MTK_COMBO_WIFI MTK_COMBO_BT MTK_BTIF DRV_BUILD_IN; do
+          # DRV_BUILD_IN is an independent connectivity bundle switch; keep
+          # it disabled as an additional guard even though MTK_COMBO is off.
+          # MTK_COMBO is the parent Kconfig for the entire MediaTek connectivity
+          # directory. Disabling only MTK_COMBO_WIFI/BT is insufficient: the
+          # parent still adds wlan/core/gen4m, GPS and FM as unconditional obj-y.
+          # WLAN in the generic net stack and camera lens/calibration are also
+          # irrelevant to an out-of-tree SUSFS LKM symbol build.
+          for symbol in MTK_COMBO MTK_COMBO_WIFI MTK_COMBO_BT MTK_COMBO_GPS MTK_BTIF WLAN MTK_LENS MTK_V4L2_LENS MTK_CAM_CAL MTK_IMGSENSOR IMGSENSOR_CUSTOM_CAMERA DRV_BUILD_IN; do
             if grep -q "^CONFIG_${symbol}=y" out/.config || grep -q "^CONFIG_${symbol}=m" out/.config; then
               echo "Unrelated device driver unexpectedly enabled: ${symbol}" >&2
               exit 1
