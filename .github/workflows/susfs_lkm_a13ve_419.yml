@@ -241,6 +241,81 @@ jobs:
           chmod 0755 package-input/susfs_insmod
           cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
           python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-ksun-v3-legacy-full --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
+          # Fix a real upstream loader edge case: on Android builds without a
+          # standalone timeout binary, upstream used to synthesize rc=1 without
+          # ever invoking susfs_insmod. Keep timeout when available, but do not
+          # make it a hard dependency. Preserve the load-time dmesg on failures.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("susfs-lkm/module/load.sh")
+          s = p.read_text()
+          old = '''if [ -n "$TIMEOUT_BIN" ]; then
+            dmesg_start
+            "$TIMEOUT_BIN" "$LOAD_TIMEOUT" "$MODDIR/bin/susfs_insmod" "$KO" expose_proc=1
+            rc=$?
+          else
+            echo "load failed: no timeout utility for the ${LOAD_TIMEOUT}s module_init limit"
+            rc=1
+          fi'''
+          new = '''dmesg_start
+          if [ -n "$TIMEOUT_BIN" ]; then
+            echo "using timeout utility: $TIMEOUT_BIN"
+            "$TIMEOUT_BIN" "$LOAD_TIMEOUT" "$MODDIR/bin/susfs_insmod" "$KO" expose_proc=1
+            rc=$?
+          else
+            # Android's shell/toybox environment does not guarantee a standalone
+            # timeout command. Run the loader directly instead of reporting a
+            # fabricated rc=1 before attempting the module.
+            echo "warning: timeout utility unavailable; invoking susfs_insmod directly"
+            "$MODDIR/bin/susfs_insmod" "$KO" expose_proc=1
+            rc=$?
+          fi'''
+          if s.count(old) != 1:
+              raise SystemExit(f"expected exactly one timeout branch, found {s.count(old)}")
+          s = s.replace(old, new, 1)
+          old2 = '''dmesg_stop
+          rm -f "$TIMEOUT_DMESG_LOG"
+          if [ "$rc" = 0 ]; then'''
+          new2 = '''dmesg_stop
+          if [ "$rc" = 0 ] || [ "$rc" = 17 ]; then
+            rm -f "$TIMEOUT_DMESG_LOG"
+          else
+            # Keep the kernel's rejection reason next to load.log; rc alone is
+            # not diagnostic (for example EPERM, EINVAL, unknown symbol, CRC).
+            if [ -s "$TIMEOUT_DMESG_LOG" ]; then
+              cp "$TIMEOUT_DMESG_LOG" "$MODDIR/load.dmesg.log"
+              chmod 0600 "$MODDIR/load.dmesg.log" 2>/dev/null
+              echo "kernel load trace saved to $MODDIR/load.dmesg.log"
+            else
+              dmesg 2>&1 | tail -n 160 >"$MODDIR/load.dmesg.log"
+              chmod 0600 "$MODDIR/load.dmesg.log" 2>/dev/null
+              echo "kernel load trace snapshot saved to $MODDIR/load.dmesg.log"
+            fi
+            rm -f "$TIMEOUT_DMESG_LOG"
+          fi
+          if [ "$rc" = 0 ]; then'''
+          if s.count(old2) != 1:
+              raise SystemExit(f"expected exactly one dmesg cleanup block, found {s.count(old2)}")
+          s = s.replace(old2, new2, 1)
+          # Distinguish the helper's errno from the old generic status string.
+          old3 = '''  echo "susfs_insmod failed: $rc"
+            set_description "❌ load failed [$MODE] ($KMI): susfs_insmod rc=$rc | kernel $REL"'''
+          new3 = '''  echo "susfs_insmod failed: rc=$rc"
+            case "$rc" in
+              1) reason="EPERM or loader preflight failure" ;;
+              8) reason="ENOEXEC (invalid module image)" ;;
+              22) reason="EINVAL (kernel rejected module/ABI)" ;;
+              17) reason="EEXIST (module already present)" ;;
+              *) reason="see load.log and load.dmesg.log" ;;
+            esac
+            set_description "❌ load failed [$MODE] ($KMI): rc=$rc $reason | kernel $REL"'''
+          if s.count(old3) != 1:
+              raise SystemExit("failure status block did not match upstream source exactly")
+          s = s.replace(old3, new3, 1)
+          p.write_text(s)
+          PY
+          sh -n susfs-lkm/module/load.sh
+          python3 susfs-lkm/tools/test_load.py
 
           # Build the ARM64 helper binaries required by the repository's guard overlay.
           clang --target=aarch64-linux-gnu -O2 -nostdlib -static-pie \
