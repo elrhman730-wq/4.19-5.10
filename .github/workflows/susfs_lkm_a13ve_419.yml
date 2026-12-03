@@ -25,6 +25,7 @@ jobs:
       LKM_COMMIT: 775751fc46989a5de40d195fa6d3398fdc8955f3
       KSU_REPO: https://github.com/KernelSU-Next/KernelSU-Next.git
       KSU_COMMIT: e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a
+      DEVICE_MODULE_LAYOUT_CRC: 0xc93a54bd
 
     steps:
       - name: Checkout builder
@@ -193,6 +194,23 @@ jobs:
           test "$kernelrelease" = "4.19.325-cip136-st20-legion-mt6768"
           cp out/Module.symvers "$GITHUB_WORKSPACE/Module.symvers"
           cp out/.config "$GITHUB_WORKSPACE/kernel.config"
+
+      - name: Validate generated kernel ABI CRC against the running device
+        working-directory: kernel
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test -s out/Module.symvers
+          actual_crc="$(awk '$2 == "module_layout" { print tolower($1) }' out/Module.symvers | tail -n1)"
+          expected_crc="$(echo "$DEVICE_MODULE_LAYOUT_CRC" | tr '[:upper:]' '[:lower:]')"
+          printf 'Device module_layout CRC: %s\\n' "$expected_crc"
+          printf 'Build  module_layout CRC: %s\\n' "$actual_crc"
+          test -n "$actual_crc" || { echo "module_layout CRC missing from Module.symvers" >&2; exit 1; }
+          if [ "$actual_crc" != "$expected_crc" ]; then
+            echo "ABI mismatch: refusing to build/package an unloadable SUSFS LKM." >&2
+            exit 1
+          fi
+          echo "Exact module_layout CRC match confirmed."
 
       - name: Compile SUSFS LKM against full-build symbols
         shell: bash
