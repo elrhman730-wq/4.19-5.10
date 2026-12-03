@@ -112,16 +112,16 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
+          make LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
           scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
           scripts/config --file out/.config --enable MODULES --disable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS
-          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
+          make LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
           grep -q '^CONFIG_MODULES=y$' out/.config
           grep -q '^CONFIG_KPROBES=y$' out/.config
           grep -q '^CONFIG_KPROBE_EVENTS=y$' out/.config
           grep -q '^CONFIG_KALLSYMS=y$' out/.config
           grep -q '^CONFIG_ARM64=y$' out/.config
-          test "$(make -s O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
+          test "$(make -s LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
 
       - name: Prepare only the exact 4.19.325 external-module build headers
         working-directory: kernel
@@ -129,12 +129,12 @@ jobs:
         run: |
           set -euxo pipefail
           # SUSFS is an external LKM. Do not link vmlinux, Image, DTBs or vendor drivers.
-          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules_prepare 2>&1 | tee "$GITHUB_WORKSPACE/kernel-prepare.log"
+          make -j"$(nproc)" LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules_prepare 2>&1 | tee "$GITHUB_WORKSPACE/kernel-prepare.log"
           test -s out/.config
           test -s out/include/generated/autoconf.h
           test -s out/include/generated/utsrelease.h
           test -x scripts/mod/modpost
-          test "$(make -s O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
+          test "$(make -s LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
           cp out/.config "$GITHUB_WORKSPACE/kernel.config"
           cp out/include/generated/utsrelease.h "$GITHUB_WORKSPACE/utsrelease.h"
 
@@ -146,7 +146,7 @@ jobs:
           # MODVERSIONS is disabled for this 4.19 build. modpost warnings for
           # kernel exports are recorded; unresolved non-kernel dependencies are
           # rejected by the explicit SUSFS compatibility checks below.
-          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KBUILD_MODPOST_WARN=1 modules 2>&1 | tee "$GITHUB_WORKSPACE/susfs-lkm-build.log"
+          make -j"$(nproc)" LOCALVERSION= -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KBUILD_MODPOST_WARN=1 modules 2>&1 | tee "$GITHUB_WORKSPACE/susfs-lkm-build.log"
           test -s susfs-lkm/kernel/susfs_guard_lkm.ko
           file susfs-lkm/kernel/susfs_guard_lkm.ko
           readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
