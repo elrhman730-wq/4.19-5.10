@@ -25,7 +25,7 @@ jobs:
       LKM_COMMIT: 775751fc46989a5de40d195fa6d3398fdc8955f3
       KSU_REPO: https://github.com/KernelSU-Next/KernelSU-Next.git
       KSU_COMMIT: e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a
-      DEVICE_MODULE_LAYOUT_CRC: 0xc93a54bd
+      DEVICE_MODULE_LAYOUT_CRC: '0xc93a54bd'
 
     steps:
       - name: Checkout builder
@@ -202,7 +202,11 @@ jobs:
           set -euxo pipefail
           test -s out/Module.symvers
           actual_crc="$(awk '$2 == "module_layout" { print tolower($1) }' out/Module.symvers | tail -n1)"
-          expected_crc="$(echo "$DEVICE_MODULE_LAYOUT_CRC" | tr '[:upper:]' '[:lower:]')"
+          expected_crc="$(printf '%s' "$DEVICE_MODULE_LAYOUT_CRC" | tr '[:upper:]' '[:lower:]')"
+          # Normalize both values as hexadecimal strings. Keep the device CRC
+          # quoted in YAML so it cannot be converted to a signed integer.
+          actual_crc="0x${actual_crc#0x}"
+          expected_crc="0x${expected_crc#0x}"
           printf 'Device module_layout CRC: %s\\n' "$expected_crc"
           printf 'Build  module_layout CRC: %s\\n' "$actual_crc"
           test -n "$actual_crc" || { echo "module_layout CRC missing from Module.symvers" >&2; exit 1; }
