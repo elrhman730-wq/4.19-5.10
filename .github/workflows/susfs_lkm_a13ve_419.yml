@@ -240,7 +240,23 @@ jobs:
           test -s package-input/susfs_insmod
           chmod 0755 package-input/susfs_insmod
           cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-ksun-v3-legacy-official --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
+          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-ksun-v3-legacy-full --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
+
+          # Build the ARM64 helper binaries required by the repository's guard overlay.
+          clang --target=aarch64-linux-gnu -O2 -nostdlib -static-pie \
+            -fno-stack-protector -fno-builtin -fuse-ld=lld -Wl,-e,_start \
+            -o package-input/susfs_sc susfs-lkm/tools/susfs_sc.c
+          clang --target=aarch64-linux-gnu -O2 -nostdlib -static-pie \
+            -fno-stack-protector -fno-builtin -fuse-ld=lld -Wl,-e,_start \
+            -o package-input/susfs_propwait susfs-lkm/tools/susfs_propwait.c
+          file package-input/susfs_sc package-input/susfs_propwait
+          chmod 0755 package-input/susfs_sc package-input/susfs_propwait
+
+          # Add the complete guard/WebUI/diagnostics overlay using the repository's own packer.
+          python3 susfs-lkm/.susfs-fork/pack_extra.py \
+            --zip SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip \
+            --sc package-input/susfs_sc --watch package-input/susfs_propwait \
+            --rejects package-rejects
           # Follow the upstream v1.0.2 module packer and loader unchanged.
           # KernelSU's official module ZIP uses the bundled susfs_insmod helper;
           # ksud insmod is documented for manual loading, not a reason to rewrite
@@ -259,21 +275,15 @@ jobs:
 
           archive = Path("SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip")
           required = {
-              "customize.sh",
-              "early-dispatch.sh",
-              "kmi.sh",
-              "load.sh",
-              "post-fs-data.sh",
-              "toggle.sh",
-              "uninstall.sh",
-              "webroot/index.html",
-              "kmis",
-              "kmi_override",
-              "module.prop",
-              "bin/susfs_insmod",
-              "lib/susfs_guard_lkm-android17-4.19.ko",
-              "LICENSE",
-              "provenance.json",
+              "customize.sh", "customize.upstream.sh",
+              "early-dispatch.sh", "kmi.sh", "load.sh", "load.upstream.sh",
+              "post-fs-data.sh", "toggle.sh", "uninstall.sh",
+              "guard.sh", "service.sh", "status.sh", "check.sh", "early.sh",
+              "hide_mounts.sh", "selinux_ctx.sh", "boot-completed.sh", "scope.sh",
+              "clients.sh", "capture.sh", "adbd_guard.sh", "recover.sh", "update.sh",
+              "webroot/index.html", "kmis", "kmi_override", "module.prop",
+              "bin/susfs_insmod", "bin/susfs_sc", "bin/susfs_propwait",
+              "lib/susfs_guard_lkm-android17-4.19.ko", "LICENSE", "provenance.json",
           }
           with zipfile.ZipFile(archive) as z:
               names = set(z.namelist())
@@ -293,16 +303,19 @@ jobs:
               import subprocess
               for name in expected_scripts:
                   subprocess.run(["sh", "-n", "/tmp/" + name], check=True)
-              load = z.read("load.sh").decode()
+              load = z.read("load.upstream.sh").decode()
+              wrapper = z.read("load.sh").decode()
               if '"$MODDIR/bin/susfs_insmod" "$KO" expose_proc=1' not in load:
-                  raise SystemExit("upstream load.sh was changed or its official loader call is missing")
+                  raise SystemExit("preserved upstream loader is missing its official susfs_insmod call")
+              if "load.upstream.sh" not in wrapper or "guard.sh" not in wrapper:
+                  raise SystemExit("guard wrapper is not wired to upstream loader and guard")
               prop = z.read("module.prop").decode()
               if "id=susfs_guard_lkm" not in prop:
                   raise SystemExit("wrong module ID")
               ko = z.read("lib/susfs_guard_lkm-android17-4.19.ko")
               if not ko.startswith(b"\x7fELF"):
                   raise SystemExit("packaged .ko is not an ELF module")
-          print("Verified complete upstream v1.0.2 script inventory, syntax, official loader, WebUI and A13VE .ko.")
+          print("Verified upstream v1.0.2 plus full guard overlay, all shell scripts, helper binaries, WebUI and A13VE .ko.")
           PY
 
       - name: Upload module and full-kernel build evidence
