@@ -195,17 +195,24 @@ jobs:
           if grep -q '^CONFIG_MODVERSIONS=y$' kernel.config; then
             readelf -S susfs-lkm/kernel/susfs_guard_lkm.ko | grep -Fq '__versions'
           fi
-          # These non-exported imports are intentionally resolved by the upstream
-          # ksud/susfs_insmod loader from kallsyms before init_module().
-          nm -u susfs-lkm/kernel/susfs_guard_lkm.ko | awk 'NF { print $NF }' | sort -u > susfs-undefined-symbols.txt
+          # Validate MODPOST diagnostics, not nm -u: a relocatable .ko naturally
+          # retains ordinary kernel imports, which the module loader resolves.
+          # SUSFS LKM v1.0.2 deliberately resolves these four non-exported symbols
+          # through its bundled susfs_insmod/ksud kallsyms resolver.
           python3 - <<'PY'
+          import re
           from pathlib import Path
-          allowed = {"__set_fixmap", "init_mm", "saved_boot_config", "task_work_add"}
-          actual = {line.strip() for line in Path("susfs-undefined-symbols.txt").read_text().splitlines() if line.strip()}
+          log = Path("susfs-lkm-build.log").read_text(errors="replace")
+          warnings = re.findall(r'WARNING: "([^"]+)" \\[.*?\\] undefined!', log)
+          allowed = {"saved_boot_config", "task_work_add", "__set_fixmap", "init_mm"}
+          actual = set(warnings)
+          Path("susfs-undefined-symbols.txt").write_text("\\n".join(sorted(actual)) + ("\\n" if actual else ""))
           unexpected = actual - allowed
-          print("Unresolved module imports:", sorted(actual))
+          print("MODPOST unresolved symbols:", sorted(actual))
           if unexpected:
-              raise SystemExit("Unexpected unresolved SUSFS imports: " + ", ".join(sorted(unexpected)))
+              raise SystemExit("Unexpected MODPOST unresolved symbols: " + ", ".join(sorted(unexpected)))
+          if not actual:
+              print("MODPOST resolved all imports through Module.symvers.")
           PY
           cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
 
