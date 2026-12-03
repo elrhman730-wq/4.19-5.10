@@ -383,12 +383,13 @@ jobs:
                   raise SystemExit(f"unexpected shell script inventory: {scripts}; expected {expected_scripts}")
               for name in expected_scripts:
                   data = z.read(name).decode("utf-8")
-                  # clients.sh is intentionally a sourced POSIX-shell library,
-                  # so upstream gives it no shebang and it must not be executed directly.
-                  if name != "clients.sh" and not data.startswith("#!/system/bin/sh"):
+                  # These are sourced POSIX-shell libraries, not entry-point scripts.
+                  # Upstream intentionally keeps them shebang-free.
+                  sourced_libraries = {"clients.sh", "guard.sh"}
+                  if name not in sourced_libraries and not data.startswith("#!/system/bin/sh"):
                       raise SystemExit(f"{name}: missing Android shell shebang")
-                  if name == "clients.sh" and data.startswith("#!"):
-                      raise SystemExit("clients.sh must remain a sourced shell library")
+                  if name in sourced_libraries and data.startswith("#!"):
+                      raise SystemExit(f"{name} must remain a sourced shell library")
                   Path("/tmp/" + name).write_text(data)
               # Validate the actual packaged scripts, not only the source tree.
               import subprocess
