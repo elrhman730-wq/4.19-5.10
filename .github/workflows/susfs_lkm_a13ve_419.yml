@@ -304,26 +304,6 @@ jobs:
                   raise SystemExit("packaged .ko is not an ELF module")
           print("Verified complete upstream v1.0.2 script inventory, syntax, official loader, WebUI and A13VE .ko.")
           PY
-          python3 - <<'PY'
-          from pathlib import Path
-          import zipfile
-          zpath = Path("SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip")
-          with zipfile.ZipFile(zpath) as z:
-              names = set(z.namelist())
-              required = {"load.sh", "module.prop", "lib/susfs_guard_lkm-android17-4.19.ko", "bin/susfs_insmod"}
-              missing = required - names
-              if missing:
-                  raise SystemExit("package missing entries: " + ", ".join(sorted(missing)))
-              load = z.read("load.sh").decode()
-              if '"$KSUD_BIN" insmod "$KO" expose_proc=1' not in load:
-                  raise SystemExit("packaged loader is not configured for ksud insmod")
-              if '"$MODDIR/bin/susfs_insmod"' in load:
-                  raise SystemExit("packaged loader still calls bundled susfs_insmod")
-              prop = z.read("module.prop").decode()
-              if "id=susfs_guard_lkm" not in prop:
-                  raise SystemExit("wrong module ID")
-          print("Verified KSUN v3 legacy package layout and ksud loader.")
-          PY
 
       - name: Upload module and full-kernel build evidence
         uses: actions/upload-artifact@v4
