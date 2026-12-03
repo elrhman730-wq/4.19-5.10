@@ -240,10 +240,10 @@ jobs:
           test -s package-input/susfs_insmod
           chmod 0755 package-input/susfs_insmod
           cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-experimental --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
-          # The upstream packer ships a generic userspace helper. This device runs
-          # KernelSU Next v3.4.0-legacy, whose ksud insmod performs kallsyms binding
-          # for non-exported imports. Route the boot loader through ksud directly.
+          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-ksun-v3-legacy-ksud --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
+          # KernelSU Next documents the supported LKM entry point as
+          # /data/adb/ksud insmod <module.ko>. Use that exact daemon path;
+          # do not guess alternate paths or silently fall back to insmod helper.
           python3 - <<'PY'
           from pathlib import Path
           import zipfile
@@ -253,49 +253,39 @@ jobs:
           new = '"$TIMEOUT_BIN" "$LOAD_TIMEOUT" "$KSUD_BIN" insmod "$KO" expose_proc=1'
           if s.count(old) != 1:
               raise SystemExit(f"expected one upstream susfs_insmod invocation, found {s.count(old)}")
-          # Resolve ksud from PATH or standard KernelSU Next locations. Never fall
-          # back to the bundled loader: it is not the selected KSU Next load path.
           anchor = 'LOAD_TIMEOUT=60\n'
-          resolver = '''KSUD_BIN=""
-          for candidate in "$(command -v ksud 2>/dev/null)" /data/adb/ksud /data/adb/ksu/bin/ksud; do
-            [ -n "$candidate" ] && [ -x "$candidate" ] || continue
-            KSUD_BIN="$candidate"
-            break
-          done
-          if [ -z "$KSUD_BIN" ]; then
-            echo "load failed: KernelSU Next ksud executable not found"
-            set_description "❌ ksud missing: install/repair KernelSU Next userspace"
+          resolver = '''KSUD_BIN=/data/adb/ksud
+          if [ ! -x "$KSUD_BIN" ]; then
+            echo "load failed: expected KernelSU Next daemon missing: $KSUD_BIN"
+            set_description "❌ KernelSU Next ksud missing at /data/adb/ksud"
             exit 127
           fi
-          echo "KernelSU Next loader: $KSUD_BIN"
+          echo "KernelSU Next daemon: $KSUD_BIN"
           '''
           if s.count(anchor) != 1:
               raise SystemExit("LOAD_TIMEOUT insertion anchor mismatch")
           s = s.replace(anchor, resolver + anchor, 1).replace(old, new, 1)
+          s = s.replace('echo "susfs_insmod failed: $rc"', 'echo "KernelSU Next ksud insmod failed: rc=$rc"')
+          s = s.replace('set_description "❌ load failed [$MODE] ($KMI): susfs_insmod rc=$rc | kernel $REL"', 'set_description "❌ load failed [$MODE] ($KMI): ksud insmod rc=$rc | kernel $REL"')
           if '"$MODDIR/bin/susfs_insmod"' in s:
               raise SystemExit("legacy bundled loader invocation remains")
           if '"$KSUD_BIN" insmod "$KO" expose_proc=1' not in s:
               raise SystemExit("ksud insmod invocation missing")
           p.write_text(s)
 
-          # pack_module.py has already created the ZIP, so update the packaged
-          # load.sh as well. Editing only the source tree leaves the old loader
-          # inside the installable archive (the exact failure seen in run #138).
+          # Patch the archive itself; the packer has already written its files.
           archive = Path("SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip")
           rewritten = archive.with_suffix(".patched.zip")
           with zipfile.ZipFile(archive, "r") as src, zipfile.ZipFile(rewritten, "w") as dst:
               for info in src.infolist():
-                  data = src.read(info.filename)
-                  if info.filename == "load.sh":
-                      data = s.encode()
+                  data = s.encode() if info.filename == "load.sh" else src.read(info.filename)
                   dst.writestr(info, data)
           rewritten.replace(archive)
-
           with zipfile.ZipFile(archive, "r") as check:
               packaged = check.read("load.sh").decode()
               if packaged != s:
                   raise SystemExit("packaged load.sh does not match patched source")
-          print("Patched source and packaged boot loader to use KernelSU Next ksud insmod.")
+          print("Patched source and ZIP to use documented /data/adb/ksud insmod.")
           PY
           sh -n susfs-lkm/module/load.sh
           unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
