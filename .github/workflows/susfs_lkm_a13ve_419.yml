@@ -240,55 +240,70 @@ jobs:
           test -s package-input/susfs_insmod
           chmod 0755 package-input/susfs_insmod
           cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-ksun-v3-legacy-ksud --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
-          # KernelSU Next documents the supported LKM entry point as
-          # /data/adb/ksud insmod <module.ko>. Use that exact daemon path;
-          # do not guess alternate paths or silently fall back to insmod helper.
+          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-ksun-v3-legacy-official --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
+          # Follow the upstream v1.0.2 module packer and loader unchanged.
+          # KernelSU's official module ZIP uses the bundled susfs_insmod helper;
+          # ksud insmod is documented for manual loading, not a reason to rewrite
+          # the packaged boot loader.
+          sh -n susfs-lkm/module/customize.sh
+          sh -n susfs-lkm/module/early-dispatch.sh
+          sh -n susfs-lkm/module/kmi.sh
+          sh -n susfs-lkm/module/load.sh
+          sh -n susfs-lkm/module/post-fs-data.sh
+          sh -n susfs-lkm/module/toggle.sh
+          sh -n susfs-lkm/module/uninstall.sh
+          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
           python3 - <<'PY'
           from pathlib import Path
           import zipfile
-          p = Path("susfs-lkm/module/load.sh")
-          s = p.read_text()
-          old = '"$TIMEOUT_BIN" "$LOAD_TIMEOUT" "$MODDIR/bin/susfs_insmod" "$KO" expose_proc=1'
-          new = '"$TIMEOUT_BIN" "$LOAD_TIMEOUT" "$KSUD_BIN" insmod "$KO" expose_proc=1'
-          if s.count(old) != 1:
-              raise SystemExit(f"expected one upstream susfs_insmod invocation, found {s.count(old)}")
-          anchor = 'LOAD_TIMEOUT=60\n'
-          resolver = '''KSUD_BIN=/data/adb/ksud
-          if [ ! -x "$KSUD_BIN" ]; then
-            echo "load failed: expected KernelSU Next daemon missing: $KSUD_BIN"
-            set_description "❌ KernelSU Next ksud missing at /data/adb/ksud"
-            exit 127
-          fi
-          echo "KernelSU Next daemon: $KSUD_BIN"
-          '''
-          if s.count(anchor) != 1:
-              raise SystemExit("LOAD_TIMEOUT insertion anchor mismatch")
-          s = s.replace(anchor, resolver + anchor, 1).replace(old, new, 1)
-          s = s.replace('echo "susfs_insmod failed: $rc"', 'echo "KernelSU Next ksud insmod failed: rc=$rc"')
-          s = s.replace('set_description "❌ load failed [$MODE] ($KMI): susfs_insmod rc=$rc | kernel $REL"', 'set_description "❌ load failed [$MODE] ($KMI): ksud insmod rc=$rc | kernel $REL"')
-          if '"$MODDIR/bin/susfs_insmod"' in s:
-              raise SystemExit("legacy bundled loader invocation remains")
-          if '"$KSUD_BIN" insmod "$KO" expose_proc=1' not in s:
-              raise SystemExit("ksud insmod invocation missing")
-          p.write_text(s)
 
-          # Patch the archive itself; the packer has already written its files.
           archive = Path("SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip")
-          rewritten = archive.with_suffix(".patched.zip")
-          with zipfile.ZipFile(archive, "r") as src, zipfile.ZipFile(rewritten, "w") as dst:
-              for info in src.infolist():
-                  data = s.encode() if info.filename == "load.sh" else src.read(info.filename)
-                  dst.writestr(info, data)
-          rewritten.replace(archive)
-          with zipfile.ZipFile(archive, "r") as check:
-              packaged = check.read("load.sh").decode()
-              if packaged != s:
-                  raise SystemExit("packaged load.sh does not match patched source")
-          print("Patched source and ZIP to use documented /data/adb/ksud insmod.")
+          required = {
+              "customize.sh",
+              "early-dispatch.sh",
+              "kmi.sh",
+              "load.sh",
+              "post-fs-data.sh",
+              "toggle.sh",
+              "uninstall.sh",
+              "webroot/index.html",
+              "kmis",
+              "kmi_override",
+              "module.prop",
+              "bin/susfs_insmod",
+              "lib/susfs_guard_lkm-android17-4.19.ko",
+              "LICENSE",
+              "provenance.json",
+          }
+          with zipfile.ZipFile(archive) as z:
+              names = set(z.namelist())
+              missing = sorted(required - names)
+              if missing:
+                  raise SystemExit("official module package missing files: " + ", ".join(missing))
+              scripts = sorted(n for n in names if n.endswith(".sh"))
+              expected_scripts = sorted(n for n in required if n.endswith(".sh"))
+              if scripts != expected_scripts:
+                  raise SystemExit(f"unexpected shell script inventory: {scripts}; expected {expected_scripts}")
+              for name in expected_scripts:
+                  data = z.read(name).decode("utf-8")
+                  if not data.startswith("#!/system/bin/sh"):
+                      raise SystemExit(f"{name}: missing Android shell shebang")
+                  Path("/tmp/" + name).write_text(data)
+              # Validate the actual packaged scripts, not only the source tree.
+              import subprocess
+              for name in expected_scripts:
+                  subprocess.run(["sh", "-n", "/tmp/" + name], check=True)
+              load = z.read("load.sh").decode()
+              if '"$MODDIR/bin/susfs_insmod" "$KO" expose_proc=1' not in load:
+                  raise SystemExit("upstream load.sh was changed or its official loader call is missing")
+              prop = z.read("module.prop").decode()
+              if "id=susfs_guard_lkm" not in prop:
+                  raise SystemExit("wrong module ID")
+              ko = z.read("lib/susfs_guard_lkm-android17-4.19.ko")
+              if not ko.startswith(b"\\x7fELF"):
+                  raise SystemExit("packaged .ko is not an ELF module")
+          print("Verified complete upstream v1.0.2 script inventory, syntax, official loader, WebUI and A13VE .ko.")
           PY
-          sh -n susfs-lkm/module/load.sh
-          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
           python3 - <<'PY'
           from pathlib import Path
           import zipfile
