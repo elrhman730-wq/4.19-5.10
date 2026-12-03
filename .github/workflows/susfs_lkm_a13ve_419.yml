@@ -241,14 +241,14 @@ jobs:
           chmod 0755 package-input/susfs_insmod
           cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
           python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-experimental --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
-          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
 
       - name: Upload module and full-kernel build evidence
         uses: actions/upload-artifact@v4
         with:
           name: SUSFS-LKM-v1.0.2-A13VE-4.19-full-kernel-build
           path: |
-            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+            SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
             kernel.config
             Module.symvers
             kernel/full-kernel-build.log
