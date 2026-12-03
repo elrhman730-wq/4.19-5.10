@@ -260,6 +260,49 @@ jobs:
           test -s out/arch/arm64/boot/Image.gz
           gzip -t out/arch/arm64/boot/Image.gz
 
+      - name: Export A13VE kernel ABI bundle
+        working-directory: kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          ABI="$GITHUB_WORKSPACE/a13ve-kernel-abi"
+          mkdir -p "$ABI/generated"
+          test -s out/.config
+          test -s out/Module.symvers
+          test -s out/vmlinux
+          test -s out/System.map
+          cp out/.config "$ABI/kernel.config"
+          cp out/Module.symvers "$ABI/Module.symvers"
+          cp out/vmlinux "$ABI/vmlinux"
+          cp out/System.map "$ABI/System.map"
+          for f in out/include/generated/autoconf.h out/include/generated/utsrelease.h out/include/config/kernel.release; do
+            if [ -s "$f" ]; then cp --parents "$f" "$ABI/generated"; fi
+          done
+          {
+            echo "kernel_release=$(make -s O=out ARCH=arm64 kernelrelease)"
+            echo "source_repo=$KERNEL_REPO"
+            echo "source_branch=$KERNEL_BRANCH"
+            echo "source_commit=$(git -C kernel rev-parse HEAD)"
+            echo "modversions=$(grep -E '^CONFIG_MODVERSIONS=' out/.config || echo unset)"
+            echo "module_layout=$(grep -w 'module_layout' out/Module.symvers || true)"
+            echo "compiler=$(toolchain/bin/clang --version | head -1)"
+          } | tee "$ABI/BUILD_INFO.txt"
+          grep -q 'module_layout' out/Module.symvers || {
+            echo "::error::Module.symvers does not contain module_layout; cannot validate LKM CRC compatibility."
+            exit 1
+          }
+          sha256sum "$ABI/Module.symvers" "$ABI/kernel.config" "$ABI/vmlinux" "$ABI/System.map" > "$ABI/SHA256SUMS"
+          tar -C "$GITHUB_WORKSPACE" -czf "$GITHUB_WORKSPACE/A13VE-Kernel-ABI.tar.gz" a13ve-kernel-abi
+          test -s "$GITHUB_WORKSPACE/A13VE-Kernel-ABI.tar.gz"
+
+      - name: Upload A13VE kernel ABI bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: A13VE-Kernel-ABI-4.19
+          path: A13VE-Kernel-ABI.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Embed KPatch-Next runtime into the compiled kernel image
         working-directory: kernel
         shell: bash
