@@ -1,0 +1,233 @@
+name: Build SUSFS LKM for A13VE 4.19 (ABI exact, no kernel image)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/susfs_lkm_a13ve_419_nokernelimage.yml'
+      - 'Patches/prepare_kernel_symvers_419.py'
+      - 'Patches/prepare_susfs_lkm_419.py'
+      - 'Patches/prepare_susfs_lkm_diagnostics_419.py'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Generate matching Module.symvers and compile SUSFS LKM
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    env:
+      KERNEL_REPO: https://github.com/elrhman730-wq/android_kernel_samsung_mt6768-k419.git
+      KERNEL_REF: 7da9426f14d954102489231002eb6a12509c509e
+      LKM_REPO: https://github.com/LowKeyMerlin/susfs4ksu-lkm.git
+      LKM_REF: v1.0.2
+      LKM_COMMIT: 775751fc46989a5de40d195fa6d3398fdc8955f3
+      KSU_REPO: https://github.com/KernelSU-Next/KernelSU-Next.git
+      KSU_COMMIT: e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a
+      DEVICE_CONFIG_SHA256: '424f2d0fa459b330f31b3d74539a1af025def04def80f610537bb57a4040ca4d'
+
+    steps:
+      - name: Checkout module builder
+        uses: actions/checkout@v4
+
+      - name: Install dependencies and Proton Clang
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache cpio flex git kmod libelf-dev libssl-dev rsync zip unzip wget curl ca-certificates gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu device-tree-compiler python3
+          mkdir -p "$HOME/toolchains"
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git "$HOME/toolchains/clang"
+          "$HOME/toolchains/clang/bin/clang" --version
+          echo "$HOME/toolchains/clang/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch pinned A13VE kernel, KSU-Next and SUSFS LKM
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git clone --filter=blob:none --no-checkout "$KERNEL_REPO" kernel
+          git -C kernel fetch --depth=1 origin "$KERNEL_REF"
+          git -C kernel checkout --detach "$KERNEL_REF"
+          test "$(git -C kernel rev-parse HEAD)" = "$KERNEL_REF"
+          grep -q '^VERSION = 4$' kernel/Makefile
+          grep -q '^PATCHLEVEL = 19$' kernel/Makefile
+          grep -q '^SUBLEVEL = 325$' kernel/Makefile
+          test -s kernel/arch/arm64/configs/a13ve_defconfig
+
+          git clone --depth=1 --branch "$LKM_REF" "$LKM_REPO" susfs-lkm
+          test "$(git -C susfs-lkm rev-parse HEAD)" = "$LKM_COMMIT"
+          test -s susfs-lkm/kernel/Makefile
+          test -s susfs-lkm/tools/pack_module.py
+
+          git clone --filter=blob:none --no-checkout "$KSU_REPO" KernelSU-Next
+          git -C KernelSU-Next fetch --depth=1 origin "$KSU_COMMIT"
+          git -C KernelSU-Next checkout --detach "$KSU_COMMIT"
+          test "$(git -C KernelSU-Next rev-parse HEAD)" = "$KSU_COMMIT"
+          ln -s "$GITHUB_WORKSPACE/KernelSU-Next/kernel" kernel/drivers/kernelsu
+          grep -q 'obj-$(CONFIG_KSU) += kernelsu/' kernel/drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> kernel/drivers/Makefile
+          grep -q 'source "drivers/kernelsu/Kconfig"' kernel/drivers/Kconfig || sed -i '/^endmenu$/i source "drivers/kernelsu/Kconfig"' kernel/drivers/Kconfig
+
+      - name: Apply source-only compatibility fixes
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 -m py_compile Patches/prepare_kernel_symvers_419.py
+          python3 Patches/prepare_kernel_symvers_419.py
+          python3 - <<'PY'
+          from pathlib import Path
+          fixes = {
+              Path("kernel/drivers/misc/mediatek/connectivity/wlan/core/gen4m/mgmt/rlm_domain.c"): ("(uint16_t)NULL", "0"),
+              Path("kernel/drivers/misc/mediatek/imgsensor/src/common/v1/s5k4hayx_mipi_raw/s5k4hayxmipiraw_Sensor.c"): ("void s5k4hayx_otp_off_setting()", "void s5k4hayx_otp_off_setting(void)"),
+          }
+          for path, (before, after) in fixes.items():
+              if not path.is_file():
+                  raise SystemExit(f"Expected source file missing: {path}")
+              data = path.read_text()
+              if data.count(before) != 1:
+                  raise SystemExit(f"Expected one source anchor in {path}: {before!r}")
+              path.write_text(data.replace(before, after, 1))
+          PY
+          git -C kernel diff --check
+
+      - name: Apply SUSFS Linux 4.19 compatibility layer
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 -m py_compile Patches/prepare_susfs_lkm_419.py
+          python3 Patches/prepare_susfs_lkm_419.py susfs-lkm/kernel
+          grep -q 'susfs_compat.h' susfs-lkm/kernel/Makefile
+          grep -q 'fp_resolve_table_from_handler' susfs-lkm/kernel/susfs_fp_hook.c
+          grep -q 'el0_svc_compat_handler' susfs-lkm/kernel/susfs_fp_hook.c
+          python3 -m py_compile Patches/prepare_susfs_lkm_diagnostics_419.py
+          python3 Patches/prepare_susfs_lkm_diagnostics_419.py susfs-lkm/.susfs-fork/module/capture.sh
+          sh -n susfs-lkm/.susfs-fork/module/capture.sh
+
+      - name: Configure the unmodified ROM defconfig
+        working-directory: kernel
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/toolchains/clang/bin:$PATH"
+          export ARCH=arm64 SUBARCH=arm64 CC=clang
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CROSS_COMPILE64=aarch64-linux-gnu-
+          export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          export LLVM=1 LLVM_IAS=1
+          make O=out a13ve_defconfig
+          cp out/.config "$GITHUB_WORKSPACE/kernel.config"
+          config_sha="$(sha256sum out/.config | awk '{print $1}')"
+          printf 'ROM config SHA-256: %s\n' "$config_sha"
+          test "$config_sha" = "$DEVICE_CONFIG_SHA256" || {
+            echo "Defconfig does not match the captured device config; refusing to emit ABI data."
+            exit 1
+          }
+          for option in MODULES MODVERSIONS MODULES_USE_ELF_RELA MODULE_UNLOAD KALLSYMS KSU ARM64 SMP PREEMPT; do
+            grep -q "^CONFIG_${option}=y$" out/.config || {
+              echo "Required ROM config option missing: CONFIG_${option}=y"
+              exit 1
+            }
+          done
+          grep -q '^CONFIG_LOCALVERSION="-legion-mt6768"$' out/.config
+          ! grep -q '^CONFIG_KALLSYMS_ALL=y$' out/.config
+          ! grep -q '^CONFIG_DEBUG_KERNEL=y$' out/.config
+          kernelrelease="$(make -s O=out kernelrelease)"
+          test "$kernelrelease" = "4.19.325-cip136-st20-legion-mt6768"
+          {
+            echo "kernelrelease=$kernelrelease"
+            echo "config_sha256=$config_sha"
+            grep -E '^(CONFIG_(MODULES|MODVERSIONS|MODULES_USE_ELF_RELA|MODULE_UNLOAD|KALLSYMS|KALLSYMS_ALL|KSU|LOCALVERSION))=' out/.config || true
+          } | tee "$GITHUB_WORKSPACE/kernel-abi-config.txt"
+
+      - name: Build kernel modules and matching symbol CRCs (NO Image.gz)
+        working-directory: kernel
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/toolchains/clang/bin:$PATH"
+          export ARCH=arm64 SUBARCH=arm64 CC=clang
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CROSS_COMPILE64=aarch64-linux-gnu-
+          export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          export LLVM=1 LLVM_IAS=1
+          export KCFLAGS=-w
+          export CONFIG_SECTION_MISMATCH_WARN_ONLY=y
+          test -L drivers/kernelsu
+          set -o pipefail
+          make -j"$(nproc)" O=out modules 2>&1 | tee "$GITHUB_WORKSPACE/kernel-modules-build.log"
+          test -s out/Module.symvers
+          test -s out/include/generated/autoconf.h
+          test -s out/include/generated/utsrelease.h
+          test ! -s out/arch/arm64/boot/Image.gz
+          cp out/Module.symvers "$GITHUB_WORKSPACE/Module.symvers"
+          for symbol in module_layout printk; do
+            crc="$(awk -v sym="$symbol" '$2 == sym { print tolower($1) }' out/Module.symvers | tail -n1)"
+            test -n "$crc"
+            test "$crc" != "0x00000000"
+            printf 'Module.symvers %-16s %s\n' "$symbol" "$crc"
+          done
+          echo "Kernel Image.gz was not built."
+
+      - name: Compile SUSFS LKM against this exact Module.symvers
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export PATH="$HOME/toolchains/clang/bin:$PATH"
+          make -j"$(nproc)" LOCALVERSION= -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules 2>&1 | tee susfs-lkm-build.log
+          test -s susfs-lkm/kernel/susfs_guard_lkm.ko
+          readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
+          vermagic="$(modinfo -F vermagic susfs-lkm/kernel/susfs_guard_lkm.ko)"
+          printf 'Module vermagic: %s\n' "$vermagic"
+          case "$vermagic" in
+            4.19.325-cip136-st20-legion-mt6768*) ;;
+            *) echo "Incorrect module vermagic: $vermagic"; exit 1 ;;
+          esac
+          readelf -S susfs-lkm/kernel/susfs_guard_lkm.ko | grep -Fq '__versions'
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          log = Path("susfs-lkm-build.log").read_text(errors="replace")
+          unresolved = sorted(set(re.findall(r'WARNING: "([^"]+)" \[.*?\] undefined!', log)))
+          Path("susfs-undefined-symbols.txt").write_text("\n".join(unresolved) + ("\n" if unresolved else ""))
+          print("Unresolved non-exported imports:", unresolved)
+          allowed = {"saved_boot_config", "task_work_add", "__set_fixmap", "init_mm"}
+          extra = set(unresolved) - allowed
+          if extra:
+              raise SystemExit("Unexpected unresolved symbols: " + ", ".join(sorted(extra)))
+          PY
+          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs_guard_lkm-android17-4.19.ko
+
+      - name: Build KernelSU-Next installable ZIP
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p package-input/ko
+          curl -fL https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip -o upstream-module.zip
+          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
+          test -s package-input/susfs_insmod
+          chmod 0755 package-input/susfs_insmod
+          cp susfs_guard_lkm-android17-4.19.ko package-input/ko/
+          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-ksun-v3-exact-abi --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-Next.zip
+          sh -n susfs-lkm/module/load.sh
+          python3 susfs-lkm/tools/test_load.py
+          python3 susfs-lkm/tools/test_pack.py
+
+      - name: Upload module and ABI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: A13VE-SUSFS-LKM-4.19-exact-ABI-no-Image
+          path: |
+            SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-Next.zip
+            susfs_guard_lkm-android17-4.19.ko
+            Module.symvers
+            kernel.config
+            kernel-abi-config.txt
+            kernel-modules-build.log
+            susfs-lkm-build.log
+            susfs-undefined-symbols.txt
+          if-no-files-found: ignore
+          compression-level: 0
