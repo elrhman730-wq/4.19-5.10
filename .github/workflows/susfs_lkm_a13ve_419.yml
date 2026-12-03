@@ -203,10 +203,10 @@ jobs:
           import re
           from pathlib import Path
           log = Path("susfs-lkm-build.log").read_text(errors="replace")
-          warnings = re.findall(r'WARNING: "([^"]+)" \\[.*?\\] undefined!', log)
+          warnings = re.findall(r'WARNING: "([^"]+)" \[.*?\] undefined!', log)
           allowed = {"saved_boot_config", "task_work_add", "__set_fixmap", "init_mm"}
           actual = set(warnings)
-          Path("susfs-undefined-symbols.txt").write_text("\\n".join(sorted(actual)) + ("\\n" if actual else ""))
+          Path("susfs-undefined-symbols.txt").write_text("\n".join(sorted(actual)) + ("\n" if actual else ""))
           unexpected = actual - allowed
           print("MODPOST unresolved symbols:", sorted(actual))
           if unexpected:
