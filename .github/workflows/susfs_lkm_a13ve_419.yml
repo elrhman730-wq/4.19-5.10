@@ -133,8 +133,11 @@ jobs:
         run: |
           set -euxo pipefail
           make LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
-          scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
-          scripts/config --file out/.config --enable MODULES --disable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
+          # EXTRAVERSION in this vendor tree already supplies -cip136-st20.
+          # Keep only the device suffix here; repeating the vendor suffix makes
+          # KERNELRELEASE diverge from the installed 4.19.325 kernel.
+          scripts/config --file out/.config --set-str LOCALVERSION "-legion-mt6768"
+          scripts/config --file out/.config --enable MODULES --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
           make LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
           grep -q '^CONFIG_MODULES=y$' out/.config
           grep -q '^CONFIG_KPROBES=y$' out/.config
@@ -143,7 +146,9 @@ jobs:
           grep -q '^CONFIG_KSU=y$' out/.config
           grep -q '^CONFIG_KSU_SYSCALL_TABLE_HOOK=y$' out/.config
           grep -q '^CONFIG_ARM64=y$' out/.config
-          test "$(make -s LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
+          kernelrelease="$(make -s LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)"
+          printf 'Configured kernel release: %s\\n' "$kernelrelease"
+          test "$kernelrelease" = "4.19.325-cip136-st20-legion-mt6768"
 
       - name: Build the COMPLETE kernel, modules and device trees
         working-directory: kernel
@@ -163,7 +168,9 @@ jobs:
           test -s out/Module.symvers
           test -s out/include/generated/autoconf.h
           test -s out/include/generated/utsrelease.h
-          test "$(make -s LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
+          kernelrelease="$(make -s LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)"
+          printf 'Configured kernel release: %s\\n' "$kernelrelease"
+          test "$kernelrelease" = "4.19.325-cip136-st20-legion-mt6768"
           cp out/Module.symvers "$GITHUB_WORKSPACE/Module.symvers"
           cp out/.config "$GITHUB_WORKSPACE/kernel.config"
 
@@ -172,7 +179,10 @@ jobs:
         run: |
           set -euxo pipefail
           test -s Module.symvers
-          make -j"$(nproc)" LOCALVERSION= -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KBUILD_EXTRA_SYMBOLS="$GITHUB_WORKSPACE/Module.symvers" KBUILD_MODPOST_WARN=1 modules
+          # Kbuild reads the matching kernel Module.symvers from O=out itself.
+          # KBUILD_EXTRA_SYMBOLS is reserved for other external modules, not the
+          # kernel's own symbol table. Do not downgrade unresolved symbols to warnings.
+          make -j"$(nproc)" LOCALVERSION= -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules 2>&1 | tee susfs-lkm-build.log
           test -s susfs-lkm/kernel/susfs_guard_lkm.ko
           file susfs-lkm/kernel/susfs_guard_lkm.ko
           readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
@@ -182,6 +192,58 @@ jobs:
             4.19.325-cip136-st20-legion-mt6768*) ;;
             *) echo "Wrong module vermagic: $vermagic" >&2; exit 1 ;;
           esac
+          if grep -q '^CONFIG_MODVERSIONS=y
+          if grep -E ' (regs_get_kernel_argument|regs_set_return_value|copy_from_user_nofault)$' susfs-undefined-symbols.txt; then
+            echo 'Linux 4.19 compatibility shim failed to replace a newer API' >&2
+            exit 1
+          fi
+          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
+
+      - name: Upload diagnostics even when a build stage fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: A13VE-4.19-SUSFS-build-diagnostics
+          path: |
+            kernel/full-kernel-build.log
+            susfs-lkm-build.log
+            kernel.config
+            Module.symvers
+            susfs-undefined-symbols.txt
+          if-no-files-found: ignore
+          compression-level: 0
+
+      - name: Package KernelSU Next installable SUSFS module
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p package-input/ko
+          curl -fL https://github.com/LowKeyMerlin/susfs4ksu-lkm/releases/download/v1.0.2/ksu_susfs_lkm-module-v1.0.2-arm64.zip -o upstream-module.zip
+          unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
+          test -s package-input/susfs_insmod
+          chmod 0755 package-input/susfs_insmod
+          cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
+          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-experimental --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+          unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+
+      - name: Upload module and full-kernel build evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: SUSFS-LKM-v1.0.2-A13VE-4.19-full-kernel-build
+          path: |
+            SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+            kernel.config
+            Module.symvers
+            kernel/full-kernel-build.log
+            susfs-undefined-symbols.txt
+          if-no-files-found: error
+          compression-level: 0
+ kernel.config; then
+            readelf -S susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q '__versions'
+            echo "CONFIG_MODVERSIONS=y: module CRC section verified"
+          else
+            echo "CONFIG_MODVERSIONS is disabled by the selected A13VE defconfig"
+          fi
           nm -u susfs-lkm/kernel/susfs_guard_lkm.ko | tee susfs-undefined-symbols.txt
           if grep -E ' (regs_get_kernel_argument|regs_set_return_value|copy_from_user_nofault)$' susfs-undefined-symbols.txt; then
             echo 'Linux 4.19 compatibility shim failed to replace a newer API' >&2
