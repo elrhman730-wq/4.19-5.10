@@ -26,6 +26,7 @@ jobs:
       KSU_REPO: https://github.com/KernelSU-Next/KernelSU-Next.git
       KSU_COMMIT: e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a
       DEVICE_MODULE_LAYOUT_CRC: '0xc93a54bd'
+      DEVICE_PRINTK_CRC: '0x7c32d0f0'
 
     steps:
       - name: Checkout builder
@@ -150,7 +151,7 @@ jobs:
 
           # These ABI-critical settings must come from the ROM defconfig.
           # Do not silently turn MODVERSIONS off or manufacture CRC values.
-          for option in MODULES MODVERSIONS MODULES_USE_ELF_RELA MODULE_UNLOAD KPROBES KPROBE_EVENTS KALLSYMS KSU ARM64 SMP PREEMPT; do
+          for option in MODULES MODVERSIONS MODULES_USE_ELF_RELA MODULE_UNLOAD MODULES_TREE_LOOKUP MODULE_SRCVERSION_ALL KPROBES KPROBE_EVENTS KALLSYMS KSU KSU_KPROBES_HOOK ARM64 SMP PREEMPT; do
             grep -q "^CONFIG_${option}=y$" out/.config || {
               echo "Required ROM config option missing: CONFIG_${option}=y" >&2
               exit 1
@@ -195,26 +196,33 @@ jobs:
           cp out/Module.symvers "$GITHUB_WORKSPACE/Module.symvers"
           cp out/.config "$GITHUB_WORKSPACE/kernel.config"
 
-      - name: Validate generated kernel ABI CRC against the running device
+      - name: Validate generated kernel ABI CRCs against the running device
         working-directory: kernel
         shell: bash
         run: |
           set -euxo pipefail
           test -s out/Module.symvers
-          actual_crc="$(awk '$2 == "module_layout" { print tolower($1) }' out/Module.symvers | tail -n1)"
-          expected_crc="$(printf '%s' "$DEVICE_MODULE_LAYOUT_CRC" | tr '[:upper:]' '[:lower:]')"
-          # Normalize both values as hexadecimal strings. Keep the device CRC
-          # quoted in YAML so it cannot be converted to a signed integer.
-          actual_crc="0x${actual_crc#0x}"
-          expected_crc="0x${expected_crc#0x}"
-          printf 'Device module_layout CRC: %s\\n' "$expected_crc"
-          printf 'Build  module_layout CRC: %s\\n' "$actual_crc"
-          test -n "$actual_crc" || { echo "module_layout CRC missing from Module.symvers" >&2; exit 1; }
-          if [ "$actual_crc" != "$expected_crc" ]; then
-            echo "ABI mismatch: refusing to build/package an unloadable SUSFS LKM." >&2
-            exit 1
-          fi
-          echo "Exact module_layout CRC match confirmed."
+          # Check more than module_layout: printk is independently confirmed
+          # from the installed met.ko __versions table on the target device.
+          # Any mismatch is a hard stop; never rewrite or fake Module.symvers.
+          check_crc() {
+            symbol="$1"
+            expected="$2"
+            actual="$(awk -v sym="$symbol" '$2 == sym { print tolower($1) }' out/Module.symvers | tail -n1)"
+            expected="$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')"
+            actual="0x${actual#0x}"
+            expected="0x${expected#0x}"
+            printf 'Device %-16s CRC: %s\\n' "$symbol" "$expected"
+            printf 'Build  %-16s CRC: %s\\n' "$symbol" "$actual"
+            test "$actual" != "0x" || { echo "Missing $symbol CRC in Module.symvers" >&2; return 1; }
+            if [ "$actual" != "$expected" ]; then
+              echo "ABI mismatch for $symbol; refusing to package the SUSFS LKM." >&2
+              return 1
+            fi
+          }
+          check_crc module_layout "$DEVICE_MODULE_LAYOUT_CRC"
+          check_crc printk "$DEVICE_PRINTK_CRC"
+          echo "All device ABI CRC checks passed."
 
       - name: Compile SUSFS LKM against full-build symbols
         shell: bash
