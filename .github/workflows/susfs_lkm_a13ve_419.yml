@@ -37,7 +37,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache cpio flex git kmod libelf-dev libssl-dev rsync zip unzip wget curl ca-certificates gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu device-tree-compiler python3
           mkdir -p "$HOME/toolchains"
-          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git "$HOME/toolchains/clang"
+          # Pin the exact Proton Clang revision reported by the installed
+          # 20261019 Legion release (/proc/version), not the moving default branch.
+          git init "$HOME/toolchains/clang"
+          git -C "$HOME/toolchains/clang" remote add origin https://github.com/kdrag0n/proton-clang.git
+          git -C "$HOME/toolchains/clang" fetch --depth=1 origin b4fd512c36ca344a3ff69350219e8b0a67e9472a
+          git -C "$HOME/toolchains/clang" checkout --detach FETCH_HEAD
+          test "$(git -C "$HOME/toolchains/clang" rev-parse HEAD)" = b4fd512c36ca344a3ff69350219e8b0a67e9472a
+          "$HOME/toolchains/clang/bin/clang" --version
           echo "$HOME/toolchains/clang/bin" >> "$GITHUB_PATH"
 
       - name: Fetch pinned kernel, KernelSU Next and SUSFS
@@ -136,9 +143,12 @@ jobs:
           # (7da9426f, 2026-10-19 15:05 UTC); its build_kernel.sh uses
           # a13ve_defconfig directly. Preserve that config instead of forcing
           # extra KSU hook options that were not part of the ROM build.
-          make LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
+          # Reproduce the release workflow's configuration invocation exactly:
+          # make O=out a13ve_defconfig KCFLAGS=-w ... Image.gz
+          make O=out ARCH=arm64 SUBARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE64=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 a13ve_defconfig
           cp out/.config out/.config.a13ve-rom-baseline
-          make LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
+          # Do not run olddefconfig or add ad-hoc config switches: keep the
+          # release's a13ve_defconfig as the ABI baseline for Module.symvers.
 
           # These ABI-critical settings must come from the ROM defconfig.
           # Do not silently turn MODVERSIONS off or manufacture CRC values.
@@ -173,7 +183,10 @@ jobs:
           grep -q 'obj-y += sti/abc/' drivers/Makefile
           grep -q 'obj-y += sensorhub/' drivers/Makefile
           grep -q 'obj-y += muic/sm/sm5714/' drivers/Makefile
-          make -j"$(nproc)" LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-Wno-error=unused-variable Image.gz dtbs modules 2>&1 | tee full-kernel-build.log
+          # Match the 20261019 release build flags and image target; add only
+          # the modules target needed to emit Module.symvers for the external LKM.
+          set -o pipefail
+          make -j"$(nproc)" O=out ARCH=arm64 SUBARCH=arm64 CC=clang CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE64=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- CLANG_TRIPLE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 KCFLAGS=-w CONFIG_SECTION_MISMATCH_WARN_ONLY=y Image.gz modules 2>&1 | tee full-kernel-build.log
           test -s out/arch/arm64/boot/Image.gz
           test -s out/Module.symvers
           test -s out/include/generated/autoconf.h
