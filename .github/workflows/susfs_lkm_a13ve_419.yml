@@ -316,6 +316,18 @@ jobs:
           PY
           sh -n susfs-lkm/module/load.sh
           python3 susfs-lkm/tools/test_load.py
+          python3 -m py_compile susfs-lkm/tools/*.py susfs-lkm/.susfs-fork/*.py
+          python3 susfs-lkm/tools/test_pack.py
+          python3 susfs-lkm/tools/test_cfi_sites.py
+          python3 susfs-lkm/tools/test_toggle.py
+          python3 susfs-lkm/tools/test_review_findings.py
+          python3 susfs-lkm/tools/test_soak_check.py
+          python3 susfs-lkm/tools/test_pack_extra.py
+          python3 susfs-lkm/tools/test_update_json.py
+          python3 susfs-lkm/tools/test_diag.py
+          cc -O1 -Wall -Wextra -o /tmp/susfs_propwait_trie_test susfs-lkm/tools/propwait_trie_test.c
+          /tmp/susfs_propwait_trie_test
+          python3 susfs-lkm/.susfs-fork/pack_extra.py --check --rejects package-rejects
 
           # Build the ARM64 helper binaries required by the repository's guard overlay.
           clang --target=aarch64-linux-gnu -O2 -nostdlib -static-pie \
