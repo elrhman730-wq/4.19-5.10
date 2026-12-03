@@ -37,13 +37,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache cpio flex git kmod libelf-dev libssl-dev rsync zip unzip wget curl ca-certificates gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu device-tree-compiler python3
           mkdir -p "$HOME/toolchains"
-          # Pin a real commit in the Proton Clang repository. The previous value was an
-          # LLVM-project commit, not a commit in this repository, so git fetch failed.
-          git init "$HOME/toolchains/clang"
-          git -C "$HOME/toolchains/clang" remote add origin https://github.com/kdrag0n/proton-clang.git
-          git -C "$HOME/toolchains/clang" fetch --depth=1 origin 9fb011b183fe7e69b04b873ef6533b4b077e3c5e
-          git -C "$HOME/toolchains/clang" checkout --detach FETCH_HEAD
-          test "$(git -C "$HOME/toolchains/clang" rev-parse HEAD)" = 9fb011b183fe7e69b04b873ef6533b4b077e3c5e
+          # Use the same Proton Clang checkout method as the last successful
+          # A13VE build. A hard-coded LLVM-project SHA is not a Proton Clang
+          # repository commit and cannot be fetched from this remote.
+          git clone --depth=1 https://github.com/kdrag0n/proton-clang.git "$HOME/toolchains/clang"
           "$HOME/toolchains/clang/bin/clang" --version
           echo "$HOME/toolchains/clang/bin" >> "$GITHUB_PATH"
 
