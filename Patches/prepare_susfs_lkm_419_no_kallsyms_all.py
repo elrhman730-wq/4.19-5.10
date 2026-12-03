@@ -62,6 +62,7 @@ if "#include <linux/sched.h>" not in s:
     if s.count(inc) != 1:
         raise SystemExit("patch_memory sched include anchor mismatch")
     s = s.replace(inc, inc + "\n#include <linux/sched.h>", 1)
+s = s.replace("walking the init_mm page tables", "walking active_mm page tables", 1)
 old = "    struct mm_struct *mm = &init_mm;"
 new = """    struct mm_struct *mm = current->active_mm;
     if (!mm) {
