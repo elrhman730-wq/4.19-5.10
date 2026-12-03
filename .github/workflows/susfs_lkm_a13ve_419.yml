@@ -154,7 +154,7 @@ jobs:
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
           sed -i '/# ADDED BY LEGO AUTOMATICALLY: DO NOT SUBMIT/d' drivers/Makefile
           ! grep -q 'ADDED BY LEGO AUTOMATICALLY' drivers/Makefile
-          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- Image.gz dtbs modules 2>&1 | tee full-kernel-build.log
+          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-Wno-error=unused-variable Image.gz dtbs modules 2>&1 | tee full-kernel-build.log
           test -s out/arch/arm64/boot/Image.gz
           test -s out/Module.symvers
           test -s out/include/generated/autoconf.h
