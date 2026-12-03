@@ -1,4 +1,4 @@
-name: Build full A13VE 4.19 kernel and SUSFS LKM
+name: Build A13VE Linux 4.19 SUSFS LKM only
 
 on:
   push:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    name: Full Legion 4.19.325 build + SUSFS LKM
+    name: Prepare Legion 4.19.325 headers + build SUSFS LKM
     runs-on: ubuntu-22.04
     timeout-minutes: 360
     env:
@@ -23,8 +23,6 @@ jobs:
       LKM_REPO: https://github.com/LowKeyMerlin/susfs4ksu-lkm.git
       LKM_REF: v1.0.2
       LKM_COMMIT: 775751fc46989a5de40d195fa6d3398fdc8955f3
-      KSU_REPO: https://github.com/KernelSU-Next/KernelSU-Next.git
-      KSU_COMMIT: e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a
 
     steps:
       - name: Checkout builder
@@ -58,29 +56,11 @@ jobs:
           test -s susfs-lkm/kernel/Makefile
           test -s susfs-lkm/tools/pack_module.py
 
-          git clone --filter=blob:none --no-checkout "$KSU_REPO" KernelSU-Next
-          git -C KernelSU-Next fetch --depth=1 origin "$KSU_COMMIT"
-          git -C KernelSU-Next checkout --detach "$KSU_COMMIT"
-          test "$(git -C KernelSU-Next rev-parse HEAD)" = "$KSU_COMMIT"
-          test -s KernelSU-Next/kernel/Kconfig
-          test -s KernelSU-Next/kernel/Makefile
-          ln -s "$GITHUB_WORKSPACE/KernelSU-Next/kernel" kernel/drivers/kernelsu
-          if ! grep -q 'obj-$(CONFIG_KSU) += kernelsu/' kernel/drivers/Makefile; then
-            printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> kernel/drivers/Makefile
-          fi
-          if ! grep -q 'source "drivers/kernelsu/Kconfig"' kernel/drivers/Kconfig; then
-            sed -i '/^endmenu$/i source "drivers/kernelsu/Kconfig"' kernel/drivers/Kconfig
-          fi
-          test -L kernel/drivers/kernelsu
-          grep -q 'drivers/kernelsu/Kconfig' kernel/drivers/Kconfig
 
       - name: Apply pinned-source compatibility fixes
         shell: bash
         run: |
           set -euxo pipefail
-          python3 -m py_compile Patches/prepare_kernel_symvers_419.py
-          python3 Patches/prepare_kernel_symvers_419.py
-
           python3 - <<'PY'
           from pathlib import Path
           fixes = {
@@ -134,45 +114,39 @@ jobs:
           set -euxo pipefail
           make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
           scripts/config --file out/.config --set-str LOCALVERSION "-cip136-st20-legion-mt6768"
-          scripts/config --file out/.config --enable MODULES --disable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
+          scripts/config --file out/.config --enable MODULES --disable MODVERSIONS --enable KPROBES --enable KPROBE_EVENTS
           make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
           grep -q '^CONFIG_MODULES=y$' out/.config
           grep -q '^CONFIG_KPROBES=y$' out/.config
           grep -q '^CONFIG_KPROBE_EVENTS=y$' out/.config
           grep -q '^CONFIG_KALLSYMS=y$' out/.config
-          grep -q '^CONFIG_KSU=y$' out/.config
-          grep -q '^CONFIG_KSU_SYSCALL_TABLE_HOOK=y$' out/.config
           grep -q '^CONFIG_ARM64=y$' out/.config
           test "$(make -s O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
 
-      - name: Build the COMPLETE kernel, modules and device trees
+      - name: Prepare only the exact 4.19.325 external-module build headers
         working-directory: kernel
         shell: bash
         run: |
           set -euxo pipefail
-          test -L drivers/kernelsu
-          grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
-          # Keep vendor driver registrations: the marker is metadata, not dead code.
-          # These entries provide Samsung ABC, sensorhub, SM5714/MUIC and USB manager symbols.
-          grep -q 'obj-y += battery/charger/sm5714_charger/' drivers/Makefile
-          grep -q 'obj-y += sti/abc/' drivers/Makefile
-          grep -q 'obj-y += sensorhub/' drivers/Makefile
-          grep -q 'obj-y += muic/sm/sm5714/' drivers/Makefile
-          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KCFLAGS=-Wno-error=unused-variable Image.gz dtbs modules 2>&1 | tee full-kernel-build.log
-          test -s out/arch/arm64/boot/Image.gz
-          test -s out/Module.symvers
+          # SUSFS is an external LKM. Do not link vmlinux, Image, DTBs or vendor drivers.
+          make -j"$(nproc)" O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules_prepare 2>&1 | tee "$GITHUB_WORKSPACE/kernel-prepare.log"
+          test -s out/.config
           test -s out/include/generated/autoconf.h
           test -s out/include/generated/utsrelease.h
+          test -x scripts/mod/modpost
           test "$(make -s O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)" = "4.19.325-cip136-st20-legion-mt6768"
-          cp out/Module.symvers "$GITHUB_WORKSPACE/Module.symvers"
           cp out/.config "$GITHUB_WORKSPACE/kernel.config"
+          cp out/include/generated/utsrelease.h "$GITHUB_WORKSPACE/utsrelease.h"
 
-      - name: Compile SUSFS LKM against full-build symbols
+      - name: Compile SUSFS LKM against prepared 4.19 headers
         shell: bash
         run: |
           set -euxo pipefail
-          test -s Module.symvers
-          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KBUILD_EXTRA_SYMBOLS="$GITHUB_WORKSPACE/Module.symvers" KBUILD_MODPOST_WARN=1 modules
+          test -s kernel.config
+          # MODVERSIONS is disabled for this 4.19 build. modpost warnings for
+          # kernel exports are recorded; unresolved non-kernel dependencies are
+          # rejected by the explicit SUSFS compatibility checks below.
+          make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- KBUILD_MODPOST_WARN=1 modules 2>&1 | tee "$GITHUB_WORKSPACE/susfs-lkm-build.log"
           test -s susfs-lkm/kernel/susfs_guard_lkm.ko
           file susfs-lkm/kernel/susfs_guard_lkm.ko
           readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
@@ -205,12 +179,13 @@ jobs:
       - name: Upload module and full-kernel build evidence
         uses: actions/upload-artifact@v4
         with:
-          name: SUSFS-LKM-v1.0.2-A13VE-4.19-full-kernel-build
+          name: SUSFS-LKM-v1.0.2-A13VE-4.19-module-only
           path: |
             SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
             kernel.config
-            Module.symvers
-            kernel/full-kernel-build.log
+            utsrelease.h
+            kernel-prepare.log
+            susfs-lkm-build.log
             susfs-undefined-symbols.txt
           if-no-files-found: error
           compression-level: 0
