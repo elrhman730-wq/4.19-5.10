@@ -127,28 +127,38 @@ jobs:
           assert "susfs_supercall.c" in task_work_users and "sus_map.c" in task_work_users
           PY
 
-      - name: Configure full A13VE kernel
+      - name: Configure kernel with the ROM's exact A13VE defconfig
         working-directory: kernel
         shell: bash
         run: |
           set -euxo pipefail
+          # The installed phone kernel was built from this exact source commit
+          # (7da9426f, 2026-10-19 15:05 UTC); its build_kernel.sh uses
+          # a13ve_defconfig directly. Preserve that config instead of forcing
+          # extra KSU hook options that were not part of the ROM build.
           make LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- a13ve_defconfig
-          # EXTRAVERSION in this vendor tree already supplies -cip136-st20.
-          # Keep only the device suffix here; repeating the vendor suffix makes
-          # KERNELRELEASE diverge from the installed 4.19.325 kernel.
-          scripts/config --file out/.config --set-str LOCALVERSION "-legion-mt6768"
-          scripts/config --file out/.config --enable MODULES --enable KPROBES --enable KPROBE_EVENTS --enable KSU --enable KSU_SYSCALL_TABLE_HOOK --disable KSU_KPROBES_HOOK
+          cp out/.config out/.config.a13ve-rom-baseline
           make LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-          grep -q '^CONFIG_MODULES=y$' out/.config
-          grep -q '^CONFIG_KPROBES=y$' out/.config
-          grep -q '^CONFIG_KPROBE_EVENTS=y$' out/.config
-          grep -q '^CONFIG_KALLSYMS=y$' out/.config
-          grep -q '^CONFIG_KSU=y$' out/.config
-          grep -q '^CONFIG_KSU_SYSCALL_TABLE_HOOK=y$' out/.config
-          grep -q '^CONFIG_ARM64=y$' out/.config
+
+          # These ABI-critical settings must come from the ROM defconfig.
+          # Do not silently turn MODVERSIONS off or manufacture CRC values.
+          for option in MODULES MODVERSIONS MODULES_USE_ELF_RELA MODULE_UNLOAD KPROBES KPROBE_EVENTS KALLSYMS KSU ARM64 SMP PREEMPT; do
+            grep -q "^CONFIG_${option}=y$" out/.config || {
+              echo "Required ROM config option missing: CONFIG_${option}=y" >&2
+              exit 1
+            }
+          done
+          grep -q '^CONFIG_LOCALVERSION="-legion-mt6768"$' out/.config
+          grep -q '^CONFIG_MODVERSIONS=y$' out/.config
+          grep -q '^CONFIG_MODULES_USE_ELF_RELA=y$' out/.config
+
           kernelrelease="$(make -s LOCALVERSION= O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- kernelrelease)"
           printf 'Configured kernel release: %s\n' "$kernelrelease"
           test "$kernelrelease" = "4.19.325-cip136-st20-legion-mt6768"
+
+          echo "=== ABI CONFIG FINGERPRINT ==="
+          grep -E '^(CONFIG_(MODULES|MODVERSIONS|MODULES_USE_ELF_RELA|MODULE_UNLOAD|KPROBES|KPROBE_EVENTS|KALLSYMS|KSU|ARM64|SMP|PREEMPT|LOCALVERSION))=' out/.config
+          sha256sum out/.config
 
       - name: Build the COMPLETE kernel, modules and device trees
         working-directory: kernel
