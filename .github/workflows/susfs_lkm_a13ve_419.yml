@@ -246,7 +246,7 @@ jobs:
           # for non-exported imports. Route the boot loader through ksud directly.
           python3 - <<'PY'
           from pathlib import Path
-          import re
+          import zipfile
           p = Path("susfs-lkm/module/load.sh")
           s = p.read_text()
           old = '"$TIMEOUT_BIN" "$LOAD_TIMEOUT" "$MODDIR/bin/susfs_insmod" "$KO" expose_proc=1'
@@ -277,7 +277,25 @@ jobs:
           if '"$KSUD_BIN" insmod "$KO" expose_proc=1' not in s:
               raise SystemExit("ksud insmod invocation missing")
           p.write_text(s)
-          print("Patched boot loader to use KernelSU Next ksud insmod.")
+
+          # pack_module.py has already created the ZIP, so update the packaged
+          # load.sh as well. Editing only the source tree leaves the old loader
+          # inside the installable archive (the exact failure seen in run #138).
+          archive = Path("SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip")
+          rewritten = archive.with_suffix(".patched.zip")
+          with zipfile.ZipFile(archive, "r") as src, zipfile.ZipFile(rewritten, "w") as dst:
+              for info in src.infolist():
+                  data = src.read(info.filename)
+                  if info.filename == "load.sh":
+                      data = s.encode()
+                  dst.writestr(info, data)
+          rewritten.replace(archive)
+
+          with zipfile.ZipFile(archive, "r") as check:
+              packaged = check.read("load.sh").decode()
+              if packaged != s:
+                  raise SystemExit("packaged load.sh does not match patched source")
+          print("Patched source and packaged boot loader to use KernelSU Next ksud insmod.")
           PY
           sh -n susfs-lkm/module/load.sh
           unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
