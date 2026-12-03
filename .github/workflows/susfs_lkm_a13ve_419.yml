@@ -7,6 +7,7 @@ on:
       - '.github/workflows/susfs_lkm_a13ve_419.yml'
       - 'Patches/prepare_susfs_lkm_419.py'
       - 'Patches/prepare_kernel_symvers_419.py'
+      - 'Patches/prepare_susfs_lkm_diagnostics_419.py'
   workflow_dispatch:
 
 permissions:
@@ -133,6 +134,17 @@ jobs:
           assert {"sus_map.c", "susfs_open_redirect.c"}.issubset(set(kvfree_users))
           assert "susfs_supercall.c" in task_work_users and "sus_map.c" in task_work_users
           PY
+
+      - name: Add kernel ABI evidence to the module Capture Logs report
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 -m py_compile Patches/prepare_susfs_lkm_diagnostics_419.py
+          python3 Patches/prepare_susfs_lkm_diagnostics_419.py susfs-lkm/.susfs-fork/module/capture.sh
+          sh -n susfs-lkm/.susfs-fork/module/capture.sh
+          grep -q 'device_config_sha256' susfs-lkm/.susfs-fork/module/capture.sh
+          grep -q 'module_layout CRC embedded' susfs-lkm/.susfs-fork/module/capture.sh
+          grep -q 'data/function symbol availability' susfs-lkm/.susfs-fork/module/capture.sh
 
       - name: Configure kernel with the ROM's exact A13VE defconfig
         working-directory: kernel
