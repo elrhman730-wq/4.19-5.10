@@ -191,7 +191,7 @@ jobs:
           stride = 72  # arm64: unsigned long crc + MODULE_NAME_LEN(64)
           for off in range(0, len(data) - stride + 1, stride):
               crc = struct.unpack_from("<Q", data, off)[0] & 0xffffffff
-              name = data[off + 8:off + stride].split(b"\\0", 1)[0].decode("ascii", "replace")
+              name = data[off + 8:off + stride].split(b"\0", 1)[0].decode("ascii", "replace")
               if name:
                   found[name] = f"0x{crc:08x}"
           got = found.get("module_layout")
@@ -199,18 +199,18 @@ jobs:
           expected = "0xc93a54bd"
           if got != expected:
               raise SystemExit(f"module_layout CRC mismatch in .ko: expected {expected}, got {got}")
-          Path("module-import-crcs.txt").write_text("\\n".join(f"{k} {v}" for k, v in sorted(found.items())) + "\\n")
+          Path("module-import-crcs.txt").write_text("\n".join(f"{k} {v}" for k, v in sorted(found.items())) + "\\n")
           PY
           python3 - <<'PY'
           import re
           from pathlib import Path
           log = Path("susfs-lkm-build.log").read_text(errors="replace")
-          unresolved = sorted(set(re.findall(r'WARNING: "([^"]+)" \\[.*?\\] undefined!', log)))
+          unresolved = sorted(set(re.findall(r'WARNING: "([^"]+)" \[.*?\] undefined!', log)))
           print("unresolved imports:", unresolved)
           expected = {"task_work_add", "__set_fixmap"}
           if set(unresolved) != expected:
               raise SystemExit("Unexpected unresolved import set: " + repr(unresolved))
-          Path("susfs-undefined-symbols.txt").write_text("\\n".join(unresolved) + "\\n")
+          Path("susfs-undefined-symbols.txt").write_text("\n".join(unresolved) + "\\n")
           PY
           cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs_guard_lkm-a13ve-4.19.ko
 
