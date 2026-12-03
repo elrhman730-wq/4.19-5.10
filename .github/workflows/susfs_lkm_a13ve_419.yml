@@ -300,7 +300,7 @@ jobs:
               if "id=susfs_guard_lkm" not in prop:
                   raise SystemExit("wrong module ID")
               ko = z.read("lib/susfs_guard_lkm-android17-4.19.ko")
-              if not ko.startswith(b"\\x7fELF"):
+              if not ko.startswith(b"\x7fELF"):
                   raise SystemExit("packaged .ko is not an ELF module")
           print("Verified complete upstream v1.0.2 script inventory, syntax, official loader, WebUI and A13VE .ko.")
           PY
