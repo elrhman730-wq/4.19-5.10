@@ -240,8 +240,67 @@ jobs:
           test -s package-input/susfs_insmod
           chmod 0755 package-input/susfs_insmod
           cp susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko package-input/ko/
-          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-experimental --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-experimental.zip
+          python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-experimental --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
+          # The upstream packer ships a generic userspace helper. This device runs
+          # KernelSU Next v3.4.0-legacy, whose ksud insmod performs kallsyms binding
+          # for non-exported imports. Route the boot loader through ksud directly.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("susfs-lkm/module/load.sh")
+          s = p.read_text()
+          old = '"$TIMEOUT_BIN" "$LOAD_TIMEOUT" "$MODDIR/bin/susfs_insmod" "$KO" expose_proc=1'
+          new = '"$TIMEOUT_BIN" "$LOAD_TIMEOUT" "$KSUD_BIN" insmod "$KO" expose_proc=1'
+          if s.count(old) != 1:
+              raise SystemExit(f"expected one upstream susfs_insmod invocation, found {s.count(old)}")
+          # Resolve ksud from PATH or standard KernelSU Next locations. Never fall
+          # back to the bundled loader: it is not the selected KSU Next load path.
+          anchor = 'LOAD_TIMEOUT=60\n'
+          resolver = '''KSUD_BIN=""
+          for candidate in "$(command -v ksud 2>/dev/null)" /data/adb/ksud /data/adb/ksu/bin/ksud; do
+            [ -n "$candidate" ] && [ -x "$candidate" ] || continue
+            KSUD_BIN="$candidate"
+            break
+          done
+          if [ -z "$KSUD_BIN" ]; then
+            echo "load failed: KernelSU Next ksud executable not found"
+            set_description "❌ ksud missing: install/repair KernelSU Next userspace"
+            exit 127
+          fi
+          echo "KernelSU Next loader: $KSUD_BIN"
+          '''
+          if s.count(anchor) != 1:
+              raise SystemExit("LOAD_TIMEOUT insertion anchor mismatch")
+          s = s.replace(anchor, resolver + anchor, 1).replace(old, new, 1)
+          if '"$MODDIR/bin/susfs_insmod"' in s:
+              raise SystemExit("legacy bundled loader invocation remains")
+          if '"$KSUD_BIN" insmod "$KO" expose_proc=1' not in s:
+              raise SystemExit("ksud insmod invocation missing")
+          p.write_text(s)
+          print("Patched boot loader to use KernelSU Next ksud insmod.")
+          PY
+          sh -n susfs-lkm/module/load.sh
           unzip -t SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          zpath = Path("SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-v3-legacy.zip")
+          with zipfile.ZipFile(zpath) as z:
+              names = set(z.namelist())
+              required = {"load.sh", "module.prop", "lib/susfs_guard_lkm-android17-4.19.ko", "bin/susfs_insmod"}
+              missing = required - names
+              if missing:
+                  raise SystemExit("package missing entries: " + ", ".join(sorted(missing)))
+              load = z.read("load.sh").decode()
+              if '"$KSUD_BIN" insmod "$KO" expose_proc=1' not in load:
+                  raise SystemExit("packaged loader is not configured for ksud insmod")
+              if '"$MODDIR/bin/susfs_insmod"' in load:
+                  raise SystemExit("packaged loader still calls bundled susfs_insmod")
+              prop = z.read("module.prop").decode()
+              if "id=susfs_guard_lkm" not in prop:
+                  raise SystemExit("wrong module ID")
+          print("Verified KSUN v3 legacy package layout and ksud loader.")
+          PY
 
       - name: Upload module and full-kernel build evidence
         uses: actions/upload-artifact@v4
