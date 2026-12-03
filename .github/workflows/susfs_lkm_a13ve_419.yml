@@ -192,7 +192,22 @@ jobs:
             4.19.325-cip136-st20-legion-mt6768*) ;;
             *) echo "Wrong module vermagic: $vermagic" >&2; exit 1 ;;
           esac
-          if grep -q '^CONFIG_MODVERSIONS=y
+          if grep -q '^CONFIG_MODVERSIONS=y$' kernel.config; then
+            readelf -S susfs-lkm/kernel/susfs_guard_lkm.ko | grep -Fq '__versions'
+          fi
+          # These non-exported imports are intentionally resolved by the upstream
+          # ksud/susfs_insmod loader from kallsyms before init_module().
+          nm -u susfs-lkm/kernel/susfs_guard_lkm.ko | awk 'NF { print $NF }' | sort -u > susfs-undefined-symbols.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          allowed = {"__set_fixmap", "init_mm", "saved_boot_config", "task_work_add"}
+          actual = {line.strip() for line in Path("susfs-undefined-symbols.txt").read_text().splitlines() if line.strip()}
+          unexpected = actual - allowed
+          print("Unresolved module imports:", sorted(actual))
+          if unexpected:
+              raise SystemExit("Unexpected unresolved SUSFS imports: " + ", ".join(sorted(unexpected)))
+          PY
+          cp susfs-lkm/kernel/susfs_guard_lkm.ko susfs-lkm/kernel/susfs_guard_lkm-android17-4.19.ko
 
       - name: Upload diagnostics even when a build stage fails
         if: always()
