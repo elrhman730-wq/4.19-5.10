@@ -162,7 +162,13 @@ jobs:
           cp out/Module.symvers "$GITHUB_WORKSPACE/Module.symvers"
           symvers_crc="$(awk '$2 == "module_layout" { print tolower($1); exit }' out/Module.symvers)"
           echo "rebuilt_module_layout_crc=$symvers_crc" | tee -a "$GITHUB_WORKSPACE/source-info.txt"
-          if [ "$symvers_crc" != "$DEVICE_MODULE_LAYOUT_CRC" ]; then\n            echo "WARNING: rebuilt module_layout CRC differs ($symvers_crc); experimental ELF override will be tested." | tee -a "$GITHUB_WORKSPACE/source-info.txt"\n            echo "module_layout_override_required=yes" | tee -a "$GITHUB_WORKSPACE/source-info.txt"\n          else\n            echo "module_layout_override_required=no" | tee -a "$GITHUB_WORKSPACE/source-info.txt"\n          fi\n          nm -n out/vmlinux | grep -q ' task_work_add$'
+          if [ "$symvers_crc" != "$DEVICE_MODULE_LAYOUT_CRC" ]; then
+            echo "WARNING: rebuilt module_layout CRC differs ($symvers_crc); experimental ELF override will be tested." | tee -a "$GITHUB_WORKSPACE/source-info.txt"
+            echo "module_layout_override_required=yes" | tee -a "$GITHUB_WORKSPACE/source-info.txt"
+          else
+            echo "module_layout_override_required=no" | tee -a "$GITHUB_WORKSPACE/source-info.txt"
+          fi
+          nm -n out/vmlinux | grep -q ' task_work_add$'
           nm -n out/vmlinux | grep -q ' __set_fixmap$'
           echo "No Image.gz target was invoked." | tee -a "$GITHUB_WORKSPACE/source-info.txt"
 
