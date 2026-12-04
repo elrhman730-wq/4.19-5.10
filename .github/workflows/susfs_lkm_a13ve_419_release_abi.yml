@@ -197,7 +197,24 @@ jobs:
           expected = "0xc93a54bd"
           if got != expected:
               raise SystemExit(f"module_layout CRC mismatch in .ko: expected {expected}, got {got}")
-          Path("module-import-crcs.txt").write_text("\n".join(f"{k} {v}" for k, v in sorted(found.items())) + "\\n")
+          Path("module-import-crcs.txt").write_text("\n".join(f"{k} {v}" for k, v in sorted(found.items())) + "\n")
+          symvers = {}
+          for line in Path("Module.symvers").read_text().splitlines():
+              cols = line.split()
+              if len(cols) >= 2:
+                  symvers[cols[1]] = cols[0].lower()
+          mismatches = []
+          not_exported = []
+          for name, crc in found.items():
+              if name not in symvers:
+                  not_exported.append(name)
+              elif symvers[name] != crc:
+                  mismatches.append((name, crc, symvers[name]))
+          print("CRC mismatches against exact kernel Module.symvers:", mismatches)
+          print("Non-exported imports resolved by the KernelSU loader/kallsyms:", sorted(not_exported))
+          if mismatches:
+              raise SystemExit("Imported symbol CRCs differ from the rebuilt kernel ABI")
+          Path("module-nonexported-imports.txt").write_text("\n".join(sorted(not_exported)) + "\n")
           PY
           python3 - <<'PY'
           import re
@@ -244,6 +261,7 @@ jobs:
             kernel-modules-build.log
             susfs-lkm-build.log
             module-import-crcs.txt
+            module-nonexported-imports.txt
             susfs-undefined-symbols.txt
           if-no-files-found: ignore
           compression-level: 0
