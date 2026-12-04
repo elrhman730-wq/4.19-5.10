@@ -9,6 +9,7 @@ on:
       - 'Patches/prepare_kernel_symvers_419.py'
       - 'Patches/prepare_susfs_lkm_419.py'
       - 'Patches/prepare_susfs_lkm_419_no_kallsyms_all.py'
+      - 'Patches/elf_patch_modversions.py'
 
 permissions:
   contents: read
@@ -174,6 +175,8 @@ jobs:
           make -j"$(nproc)" -C "$GITHUB_WORKSPACE/kernel" O="$GITHUB_WORKSPACE/kernel/out" M="$GITHUB_WORKSPACE/susfs-lkm/kernel" ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- modules 2>&1 | tee susfs-lkm-build.log
           test -s susfs-lkm/kernel/susfs_guard_lkm.ko
           readelf -h susfs-lkm/kernel/susfs_guard_lkm.ko | grep -q 'AArch64'
+          # Experimental ELF metadata patch: copy CRCs only from this exact build's Module.symvers.
+          python3 Patches/elf_patch_modversions.py susfs-lkm/kernel/susfs_guard_lkm.ko Module.symvers
           vermagic="$(modinfo -F vermagic susfs-lkm/kernel/susfs_guard_lkm.ko)"
           echo "module_vermagic=$vermagic" | tee -a source-info.txt
           case "$vermagic" in
