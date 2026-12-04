@@ -3,7 +3,7 @@
 
 The normal source is the exact build's Module.symvers. Explicit overrides are
 allowed only when supplied on the command line and are reported in the log.
-This edits ELF metadata only; it does not establish ABI or runtime safety.
+This edits ELF metadata only; it does not establish ABI or runtime safety.\n# Experiment target: A13VE Legion 4.19 module_layout CRC 0xc93a54bd.
 """
 import argparse
 import struct
