@@ -238,7 +238,7 @@ jobs:
           unzip -p upstream-module.zip bin/susfs_insmod > package-input/susfs_insmod
           test -s package-input/susfs_insmod
           chmod 0755 package-input/susfs_insmod
-          cp susfs_guard_lkm-a13ve-4.19.ko package-input/ko/
+          cp susfs_guard_lkm-a13ve-4.19.ko package-input/ko/susfs_guard_lkm-android17-4.19.ko
           python3 susfs-lkm/tools/pack_module.py --ko-dir package-input/ko --insmod package-input/susfs_insmod --tag v1.0.2-a13ve-4.19-ksun-release-abi --sha "$LKM_COMMIT" --kmi-override android17-4.19 --out SUSFS-LKM-v1.0.2-A13VE-4.19-KSUN-Next-RELEASE-ABI.zip
           sh -n susfs-lkm/module/load.sh
           python3 susfs-lkm/tools/test_load.py
